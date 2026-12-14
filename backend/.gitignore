@@ -1,6 +1,7 @@
 .env
 .env.*
 !.env.example
+target/
 data/
 backups/
 *.db*

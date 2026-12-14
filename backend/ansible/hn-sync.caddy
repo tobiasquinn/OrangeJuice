@@ -1,0 +1,11 @@
+hn-sync.tobiasquinn.com {
+	log {
+		output discard
+	}
+
+	reverse_proxy 127.0.0.1:8787
+
+	handle_errors {
+		respond "Tag service unavailable." 503
+	}
+}

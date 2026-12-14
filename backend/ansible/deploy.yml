@@ -1,0 +1,179 @@
+---
+- name: Deploy Hacker News tag sync
+  hosts: hn_sync
+  become: true
+  vars:
+    hn_sync_env_file: "{{ playbook_dir }}/../.env"
+    hn_sync_env_contents: "{{ lookup('ansible.builtin.file', hn_sync_env_file, rstrip=false) }}"
+    hn_sync_ports: "{{ hn_sync_env_contents | regex_findall('(?m)^TAG_PORT=([1-9][0-9]{0,4})$') }}"
+    hn_sync_other_lines: "{{ hn_sync_env_contents.splitlines() | reject('match', '^(#.*|[ \\t]*|TAG_PORT=[1-9][0-9]{0,4})$') | list }}"
+  pre_tasks:
+    - name: Locate the deployment environment file
+      ansible.builtin.stat:
+        path: "{{ hn_sync_env_file }}"
+        get_checksum: false
+        get_attributes: false
+        get_mime: false
+      delegate_to: localhost
+      become: false
+      register: hn_sync_local_env
+
+    - name: Require a regular file containing the deployment environment
+      ansible.builtin.assert:
+        that:
+          - hn_sync_local_env.stat.isreg | default(false)
+          - hn_sync_local_env.stat.mode == '0600'
+        fail_msg: Create backend/.env with mode 0600 or decrypt it with Just.
+        quiet: true
+
+    - name: Validate the listener configuration
+      ansible.builtin.assert:
+        that:
+          - hn_sync_other_lines | length == 0
+          - hn_sync_ports | length == 1
+          - hn_sync_ports[0] | int >= 1024
+          - hn_sync_ports[0] | int <= 65535
+        quiet: true
+      no_log: true
+
+  tasks:
+    - name: Create the service group
+      ansible.builtin.group:
+        name: hn-sync
+        system: true
+
+    - name: Create the service account
+      ansible.builtin.user:
+        name: hn-sync
+        group: hn-sync
+        system: true
+        home: /var/lib/hn-sync
+        create_home: false
+        shell: /usr/sbin/nologin
+
+    - name: Create the application, configuration, and state directories
+      ansible.builtin.file:
+        path: "{{ item.path }}"
+        state: directory
+        owner: "{{ item.owner }}"
+        group: "{{ item.group }}"
+        mode: "{{ item.mode }}"
+      loop:
+        - { path: /opt/hn-sync, owner: root, group: root, mode: '0755' }
+        - { path: /etc/hn-sync, owner: root, group: root, mode: '0700' }
+        - { path: /var/lib/hn-sync, owner: hn-sync, group: hn-sync, mode: '0700' }
+
+    - name: Stage the standalone backend
+      ansible.builtin.copy:
+        src: ../target/hn-sync
+        dest: /opt/hn-sync/.candidate
+        owner: root
+        group: root
+        mode: '0755'
+
+    - name: Verify the staged binary runs on this host
+      ansible.builtin.command:
+        argv: [/opt/hn-sync/.candidate, --version]
+      changed_when: false
+      when: not ansible_check_mode
+
+    - name: Install the deployment environment
+      ansible.builtin.copy:
+        src: "{{ hn_sync_env_file }}"
+        dest: /etc/hn-sync/hn-sync.env
+        owner: root
+        group: root
+        mode: '0600'
+      diff: false
+      no_log: true
+      register: hn_sync_env
+
+    - name: Install the staged binary
+      ansible.builtin.copy:
+        src: /opt/hn-sync/.candidate
+        remote_src: true
+        dest: /opt/hn-sync/hn-sync
+        owner: root
+        group: root
+        mode: '0755'
+      register: hn_sync_binary
+      when: not ansible_check_mode
+
+    - name: Install the backend systemd unit
+      ansible.builtin.copy:
+        src: hn-sync.service
+        dest: /etc/systemd/system/hn-sync.service
+        owner: root
+        group: root
+        mode: '0644'
+      register: hn_sync_unit
+
+    - name: Install the online backup script
+      ansible.builtin.copy:
+        src: backup.sh
+        dest: /opt/hn-sync/backup.sh
+        owner: root
+        group: root
+        mode: '0755'
+
+    - name: Install the daily backup units
+      ansible.builtin.copy:
+        src: "{{ item }}"
+        dest: "/etc/systemd/system/{{ item }}"
+        owner: root
+        group: root
+        mode: '0644'
+      loop: [hn-sync-backup.service, hn-sync-backup.timer]
+      register: hn_sync_backup_units
+
+    - name: Activate the verified release
+      when: not ansible_check_mode
+      vars:
+        hn_sync_release_marker: "{{ hn_sync_binary.checksum }} {{ hn_sync_unit.checksum }} {{ hn_sync_env.checksum }}\n"
+      block:
+        - name: Check whether this release has served requests
+          ansible.builtin.copy:
+            content: "{{ hn_sync_release_marker }}"
+            dest: /opt/hn-sync/.active-release
+            owner: root
+            group: root
+            mode: '0600'
+          check_mode: true
+          diff: false
+          register: hn_sync_release
+
+        - name: Enable and start the backend
+          ansible.builtin.systemd_service:
+            name: hn-sync.service
+            daemon_reload: "{{ hn_sync_unit.changed or hn_sync_release.changed or hn_sync_backup_units.changed }}"
+            enabled: true
+            state: "{{ 'restarted' if (hn_sync_release.changed or hn_sync_binary.changed or hn_sync_unit.changed or hn_sync_env.changed) else 'started' }}"
+
+        - name: Check the loopback endpoint requires authentication
+          ansible.builtin.uri:
+            url: "http://127.0.0.1:{{ hn_sync_ports[0] }}/v1/tags"
+            status_code: 401
+            use_proxy: false
+            follow_redirects: none
+          register: hn_sync_health
+          until:
+            - hn_sync_health.status == 401
+            - hn_sync_health.www_authenticate | default('') == 'Bearer'
+          retries: 15
+          delay: 2
+          changed_when: false
+
+        - name: Record the healthy release
+          ansible.builtin.copy:
+            content: "{{ hn_sync_release_marker }}"
+            dest: /opt/hn-sync/.active-release
+            owner: root
+            group: root
+            mode: '0600'
+          diff: false
+
+        - name: Enable the daily backup timer
+          ansible.builtin.systemd_service:
+            name: hn-sync-backup.timer
+            enabled: true
+            state: "{{ 'restarted' if hn_sync_backup_units.changed else 'started' }}"

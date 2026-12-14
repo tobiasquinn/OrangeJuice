@@ -1,0 +1,17 @@
+[Unit]
+Description=Online backup of Hacker News tag sync
+RequiresMountsFor=/srv/hn-sync-backups
+ConditionPathIsMountPoint=/srv/hn-sync-backups
+
+[Service]
+Type=oneshot
+User=hn-sync
+Group=hn-sync
+Environment=TAG_DB_PATH=/var/lib/hn-sync/tags.sqlite
+ExecStart=/opt/hn-sync/backup.sh /srv/hn-sync-backups
+UMask=0077
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ReadWritePaths=/var/lib/hn-sync /srv/hn-sync-backups

@@ -1,0 +1,22 @@
+[Unit]
+Description=Hacker News tag sync
+
+[Service]
+Type=exec
+User=hn-sync
+Group=hn-sync
+StateDirectory=hn-sync
+StateDirectoryMode=0700
+WorkingDirectory=/var/lib/hn-sync
+EnvironmentFile=/etc/hn-sync/hn-sync.env
+ExecStart=/usr/bin/env TAG_HOST=127.0.0.1 TAG_DB_PATH=/var/lib/hn-sync/tags.sqlite /opt/hn-sync/hn-sync serve
+Restart=on-failure
+RestartSec=5s
+UMask=0077
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target

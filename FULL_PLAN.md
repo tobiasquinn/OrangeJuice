@@ -33,7 +33,7 @@ Render small, readable labels beside story and comment authors, profile identiti
 
 ## Phase 2 · Single-user service
 
-Run a small Bun/TypeScript REST service with `bun:sqlite` and a persistent SQLite volume under Docker Compose. Terminate HTTPS at Caddy or the existing reverse proxy. Optionally restrict access to a private network such as Tailscale. No account registration is needed.
+Run a small Bun/TypeScript REST service with `bun:sqlite` and a persistent SQLite state directory. Deploy the service with Ansible and run it under systemd. Terminate HTTPS at Caddy or the existing reverse proxy. Optionally restrict access to a private network such as Tailscale. No account registration is needed.
 
 Issue separate revocable bearer tokens for Android and OJ. Store only token hashes on the server. Authenticate every endpoint, limit request sizes, validate fields, bind SQL parameters and keep credentials and tag contents out of logs. Schedule daily SQLite-consistent backups off the service volume and test restoration.
 

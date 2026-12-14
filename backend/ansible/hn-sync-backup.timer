@@ -1,0 +1,9 @@
+[Unit]
+Description=Daily Hacker News tag sync backup
+
+[Timer]
+OnCalendar=*-*-* 03:15:00 UTC
+Persistent=yes
+
+[Install]
+WantedBy=timers.target

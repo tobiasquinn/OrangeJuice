@@ -35,12 +35,12 @@ Follow all Phase 1 CSV defaults, quoting, sorting, limits and export bytes. Prev
 
 ## 4. Deploy and prove recovery
 
-- Supply Docker Compose with a persistent SQLite directory, Caddy or existing proxy instructions, HTTPS and optional private network access. Keep the database and backend port private. Document configuration, migrations, restart and token rotation.
-- Schedule daily SQLite online backups or VACUUM INTO to protected storage off the service volume. Restore into an isolated empty volume, run integrity checks and compare rows, tombstones, revision, token revocations and the next write. Account for tokens revoked since backup before reopening access.
+- Deploy with Ansible and systemd. Use a persistent SQLite state directory, HTTPS through Caddy or an existing proxy, and optional private network access. Keep the database and backend port private. Document configuration, migrations, restart and token rotation.
+- Schedule daily SQLite online backups or VACUUM INTO to protected storage off the database volume. Restore into an isolated empty state directory, run integrity checks and compare rows, tombstones, revision, token revocations and the next write. Account for tokens revoked since backup before reopening access.
 - Document first deployment. Review legacy identities on the phone, preserve the original CSV and independent OJ edits, preview against an empty database, confirm once and compare exported values. Connect OJ first, then Android. For rollback pause both clients, save pending edits, reset cursors and reconcile before writes resume.
 
 ## 5. Verify and deliver
 
-Use temporary databases and table-driven HTTP tests. Cover missing, wrong and revoked tokens, case collisions, malformed and oversized inputs, simultaneous writes against one base, lost-response retries, delete and recreate, consistent snapshots during writes, 304, stale imports, transaction rollback and a 50 KB Unicode CSV round trip. Verify persistence across container recreation and exercise the restore procedure.
+Use temporary databases and table-driven HTTP tests. Cover missing, wrong and revoked tokens, case collisions, malformed and oversized inputs, simultaneous writes against one base, lost-response retries, delete and recreate, consistent snapshots during writes, 304, stale imports, transaction rollback and a 50 KB Unicode CSV round trip. Verify persistence across systemd service restarts and exercise the restore procedure.
 
 Provide Bun scripts for formatting, checks, compilation and tests. Run bun run fix, bun run check, bun run compile and bun run test. Review the diff and status, make focused conventional commits and report IDs, test results and any unverified deployment steps. Deliver the contract fixtures and runbook with the service.
