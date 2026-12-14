@@ -1,0 +1,238 @@
+{
+	"defaults": {
+		"Authorization": "Bearer <issued-token>",
+		"Content-Type": "application/json for requests with a JSON body"
+	},
+	"exchanges": [
+		{
+			"request": {
+				"method": "GET",
+				"path": "/v1/tags",
+				"headers": {
+					"Authorization": "Bearer invalid"
+				}
+			},
+			"response": {
+				"status": 401,
+				"headers": {
+					"WWW-Authenticate": "Bearer"
+				},
+				"body": {
+					"error": {
+						"code": "unauthorized",
+						"message": "A valid bearer token is required."
+					}
+				}
+			}
+		},
+		{
+			"request": {
+				"method": "POST",
+				"path": "/v1/tags/import",
+				"body": {
+					"csv": "username,category,color\r\nAlice,\"Maintainer, core\",Purple\r\nalice,\"友達\nsecond line\",Green\r\n"
+				}
+			},
+			"response": {
+				"status": 200,
+				"body": {
+					"revision": 0,
+					"digest": "907a4b650747aae6a41b9cd2b0f3e7aa974844db3de0c5b9c27740f7355ed6a8",
+					"counts": {
+						"additions": 2,
+						"unchanged": 0,
+						"overwrites": 0,
+						"recreations": 0,
+						"duplicates": 0,
+						"invalid": 0,
+						"colorDefaults": 0
+					},
+					"conflicts": []
+				}
+			}
+		},
+		{
+			"request": {
+				"method": "POST",
+				"path": "/v1/tags/import",
+				"body": {
+					"csv": "username,category,color\r\nAlice,\"Maintainer, core\",Purple\r\nalice,\"友達\nsecond line\",Green\r\n",
+					"digest": "907a4b650747aae6a41b9cd2b0f3e7aa974844db3de0c5b9c27740f7355ed6a8",
+					"revision": 0
+				}
+			},
+			"response": {
+				"status": 200,
+				"body": {
+					"revision": 2,
+					"counts": {
+						"additions": 2,
+						"unchanged": 0,
+						"overwrites": 0,
+						"recreations": 0,
+						"duplicates": 0,
+						"invalid": 0,
+						"colorDefaults": 0
+					}
+				}
+			}
+		},
+		{
+			"request": {
+				"method": "GET",
+				"path": "/v1/tags/export"
+			},
+			"response": {
+				"status": 200,
+				"headers": {
+					"Content-Type": "text/csv; charset=utf-8",
+					"X-Harmonic-Importable": "true"
+				},
+				"body": "username,category,color\r\nAlice,\"Maintainer, core\",Purple\r\nalice,\"友達\nsecond line\",Green\r\n"
+			}
+		},
+		{
+			"request": {
+				"method": "GET",
+				"path": "/v1/tags"
+			},
+			"response": {
+				"status": 200,
+				"headers": {
+					"ETag": "\"2\""
+				},
+				"body": {
+					"revision": 2,
+					"tags": {
+						"Alice": {
+							"tag": "Maintainer, core",
+							"color": "purple",
+							"revision": 1
+						},
+						"alice": {
+							"tag": "友達\nsecond line",
+							"color": "green",
+							"revision": 2
+						}
+					},
+					"deleted": {}
+				}
+			}
+		},
+		{
+			"request": {
+				"method": "GET",
+				"path": "/v1/tags",
+				"headers": {
+					"If-None-Match": "\"2\""
+				}
+			},
+			"response": {
+				"status": 304,
+				"headers": {
+					"ETag": "\"2\""
+				}
+			}
+		},
+		{
+			"request": {
+				"method": "PUT",
+				"path": "/v1/tags/Alice",
+				"body": {
+					"tag": "Core maintainer",
+					"color": "red",
+					"expectedRevision": 1
+				}
+			},
+			"response": {
+				"status": 200,
+				"body": {
+					"username": "Alice",
+					"revision": 3,
+					"state": "live",
+					"tag": "Core maintainer",
+					"color": "red"
+				}
+			}
+		},
+		{
+			"request": {
+				"method": "DELETE",
+				"path": "/v1/tags/alice?expectedRevision=2"
+			},
+			"response": {
+				"status": 200,
+				"body": {
+					"username": "alice",
+					"revision": 4,
+					"state": "deleted"
+				}
+			}
+		},
+		{
+			"request": {
+				"method": "PUT",
+				"path": "/v1/tags/alice",
+				"body": {
+					"tag": "Stale",
+					"color": "blue",
+					"expectedRevision": 2
+				}
+			},
+			"response": {
+				"status": 409,
+				"body": {
+					"error": {
+						"code": "revision_conflict",
+						"message": "The current row has a different revision."
+					},
+					"current": {
+						"username": "alice",
+						"revision": 4,
+						"state": "deleted"
+					}
+				}
+			}
+		},
+		{
+			"request": {
+				"method": "POST",
+				"path": "/v1/tags/import",
+				"body": {
+					"csv": "username,category,color\r\nAlice,\"Maintainer, core\",Purple\r\nalice,\"友達\nsecond line\",Green\r\n",
+					"digest": "907a4b650747aae6a41b9cd2b0f3e7aa974844db3de0c5b9c27740f7355ed6a8",
+					"revision": 0
+				}
+			},
+			"response": {
+				"status": 409,
+				"body": {
+					"error": {
+						"code": "stale_preview",
+						"message": "Preview the same CSV again before confirming."
+					}
+				}
+			}
+		},
+		{
+			"request": {
+				"method": "PUT",
+				"path": "/v1/tags/alice",
+				"body": {
+					"tag": "Invalid",
+					"color": "cyan",
+					"expectedRevision": 4
+				}
+			},
+			"response": {
+				"status": 400,
+				"body": {
+					"error": {
+						"code": "invalid_input",
+						"message": "Invalid request fields."
+					}
+				}
+			}
+		}
+	]
+}

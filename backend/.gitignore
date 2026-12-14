@@ -1,0 +1,11 @@
+.env
+.env.*
+!.env.example
+data/
+backups/
+*.db*
+*.sqlite*
+*.csv
+!fixtures/synthetic.csv
+*.pem
+*.key

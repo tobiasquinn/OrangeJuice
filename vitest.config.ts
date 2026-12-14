@@ -7,7 +7,7 @@ export default defineConfig({
 	plugins: [WxtVitest()],
 	test: {
 		environment: 'happy-dom',
-		exclude: ['**/node_modules/**', '**/e2e/**', '**/OTHER_PROJECTS/**'],
+		exclude: ['**/node_modules/**', '**/e2e/**', '**/OTHER_PROJECTS/**', 'backend/**'],
 		globals: true,
 		mockReset: true,
 		restoreMocks: true,

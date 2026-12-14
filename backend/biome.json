@@ -1,0 +1,6 @@
+{
+	"root": true,
+	"files": { "includes": ["**", "!bun.lock", "!fixtures"] },
+	"formatter": { "lineWidth": 100 },
+	"javascript": { "formatter": { "quoteStyle": "single" } }
+}

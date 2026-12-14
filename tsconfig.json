@@ -5,5 +5,6 @@
 		"jsx": "react-jsx",
 		"noUncheckedIndexedAccess": true,
 		"strictNullChecks": true
-	}
+	},
+	"exclude": ["**/node_modules", ".output", "backend"]
 }
