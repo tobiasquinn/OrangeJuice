@@ -152,11 +152,13 @@
 	border-top: 1px solid var(--popup-border);
 }
 
+.oj-popup__tag-transfer-link,
 .oj-popup__welcome-link {
 	color: var(--popup-text);
 	text-underline-offset: 3px;
 }
 
+.oj-popup__tag-transfer-link:hover,
 .oj-popup__welcome-link:hover {
 	color: var(--popup-accent);
 }

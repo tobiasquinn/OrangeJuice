@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+	<head>
+		<meta charset="UTF-8">
+		<meta content="width=device-width, initial-scale=1.0" name="viewport">
+		<title>User Tags · Orange Juice</title>
+	</head>
+	<body>
+		<main>
+			<h1>User Tags</h1>
+			<section id="import" tabindex="-1">
+				<h2>Import CSV</h2>
+				<label for="tags-file">Harmonic CSV file</label>
+				<input accept=".csv,text/csv" id="tags-file" type="file">
+				<p id="import-status" role="status"></p>
+				<div hidden id="import-actions">
+					<button id="confirm-import" type="button">Import tags</button>
+					<button id="cancel-import" type="button">Cancel</button>
+				</div>
+			</section>
+			<section id="export" tabindex="-1">
+				<h2>Export CSV</h2>
+				<button id="export-tags" type="button">Download CSV</button>
+				<p id="export-status" role="status"></p>
+			</section>
+		</main>
+		<script src="./main.ts" type="module"></script>
+	</body>
+</html>

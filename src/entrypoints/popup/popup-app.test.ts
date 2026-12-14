@@ -1,8 +1,10 @@
+import { fireEvent, getByRole } from '@testing-library/dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Browser } from '#imports';
 import { browser } from '#imports';
 import type { DarkModePreference } from '@/utils/dark-mode.ts';
 import { getDarkModePreference } from '@/utils/dark-mode.ts';
+import lStorage from '@/utils/local-storage.ts';
 import {
 	getEnableFocusBoxPreference,
 	getOpenStoryNewTabPreference,
@@ -14,6 +16,7 @@ import {
 	setReadStoriesVisibilityPreference,
 	setShowHiddenStoriesOptionPreference,
 } from '@/utils/preferences.ts';
+import { TAG_DISPLAY_KEYS } from '@/utils/user-tag-preferences.ts';
 import { renderPopupApp } from './popup-app.tsx';
 
 vi.mock('@/utils/dark-mode.ts', () => ({
@@ -95,6 +98,34 @@ describe('renderPopupApp', () => {
 		expect(welcomeLink?.rel).toBe('noopener');
 	});
 
+	it('persists tag preferences locally and opens CSV transfer in its own tab', async () => {
+		await lStorage.setItem(TAG_DISPLAY_KEYS.colors, null);
+		await lStorage.setItem(TAG_DISPLAY_KEYS.labels, null);
+		const root = document.createElement('div');
+		document.body.append(root);
+		await renderPopupApp(document, root);
+		const labels = getByRole<HTMLInputElement>(root, 'checkbox', { name: 'Show user tags' });
+		const colors = getByRole<HTMLInputElement>(root, 'checkbox', { name: 'Show tag colours' });
+		expect(labels.checked).toBe(true);
+		expect(colors.checked).toBe(true);
+		fireEvent.click(colors);
+		await vi.waitFor(async () => {
+			expect(await lStorage.getItem(TAG_DISPLAY_KEYS.colors)).toBe(false);
+		});
+		expect(labels.checked).toBe(true);
+		for (const [name, fragment] of [
+			['Import CSV', 'import'],
+			['Export CSV', 'export'],
+		] as const) {
+			const link = getByRole<HTMLAnchorElement>(root, 'link', { name });
+			expect(link.href).toBe(
+				`chrome-extension://test-extension-id/user-tags-transfer.html#${fragment}`
+			);
+			expect(link.target).toBe('_blank');
+			expect(link.rel).toBe('noopener');
+		}
+	});
+
 	it('loads the focus box preference enabled by default', async () => {
 		const root = document.createElement('div');
 
@@ -133,13 +164,12 @@ describe('renderPopupApp', () => {
 			READ_STORIES_VISIBILITY.STRIKETHROUGH
 		);
 		const root = document.createElement('div');
+		document.body.append(root);
 
 		await renderPopupApp(document, root);
 
-		const select = root.querySelector<HTMLSelectElement>(
-			'select[name="readStoriesVisibility"]'
-		);
-		expect(select?.value).toBe(String(READ_STORIES_VISIBILITY.STRIKETHROUGH));
+		const select = getByRole<HTMLSelectElement>(root, 'combobox', { name: 'Appearance' });
+		expect(select.value).toBe(String(READ_STORIES_VISIBILITY.STRIKETHROUGH));
 		expect(getReadStoriesVisibilityPreference).toHaveBeenCalledTimes(1);
 	});
 

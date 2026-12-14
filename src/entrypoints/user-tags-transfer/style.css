@@ -1,0 +1,50 @@
+:root {
+	font-family: Verdana, Geneva, sans-serif;
+	line-height: 1.5;
+	color: CanvasText;
+	color-scheme: light dark;
+	background: Canvas;
+}
+
+body {
+	margin: 0;
+	border-block-start: 0.4rem solid #f60;
+}
+
+main {
+	width: min(38rem, calc(100% - 2rem));
+	margin: 2rem auto;
+}
+
+h1,
+h2 {
+	line-height: 1.2;
+}
+
+section {
+	padding-block: 0.8rem;
+	border-block-start: 1px solid GrayText;
+}
+
+label {
+	display: block;
+	margin-bottom: 0.5rem;
+}
+
+input[type="file"] {
+	max-width: 100%;
+}
+
+button,
+input {
+	font: inherit;
+}
+
+#import-status,
+#export-status {
+	overflow-wrap: anywhere;
+}
+
+button {
+	padding: 0.3em 0.6em;
+}

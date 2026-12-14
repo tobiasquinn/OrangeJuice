@@ -18,7 +18,22 @@ import {
 	setShowHiddenStoriesOptionPreference,
 } from '@/utils/preferences.ts';
 import { PREFERENCES_UPDATED_MESSAGE_TYPE } from '@/utils/preferences-live.ts';
+import { readTagDisplay, setTagDisplay, TAG_DISPLAY_KEYS } from '@/utils/user-tag-preferences.ts';
 import './App.css';
+
+const TRANSFER_PATH = '/user-tags-transfer.html';
+const TAG_TOGGLES = [
+	{
+		id: TAG_DISPLAY_KEYS.labels,
+		label: 'Show user tags',
+		description: 'Display local tags beside Hacker News usernames.',
+	},
+	{
+		id: TAG_DISPLAY_KEYS.colors,
+		label: 'Show tag colours',
+		description: 'Use the stored colour for each visible tag.',
+	},
+] as const;
 
 const WELCOME_PATH = '/welcome.html';
 
@@ -157,6 +172,66 @@ const createSettingsGroup = (
 	return { container, settings };
 };
 
+const createTagSettingsGroup = (doc: Document): HTMLElement => {
+	const group = createSettingsGroup(doc, 'User Tags');
+	for (const toggle of TAG_TOGGLES) {
+		group.settings.append(createToggle(doc, toggle));
+	}
+	for (const [target, text] of [
+		['import', 'Import CSV'],
+		['export', 'Export CSV'],
+	] as const) {
+		const link = doc.createElement('a');
+		link.className = 'oj-popup__toggle oj-popup__tag-transfer-link';
+		link.href = `${browser.runtime.getURL(TRANSFER_PATH)}#${target}`;
+		link.target = '_blank';
+		link.rel = 'noopener';
+		link.textContent = text;
+		group.settings.append(link);
+	}
+
+	const status = doc.createElement('div');
+	status.id = 'oj-tag-preferences-status';
+	status.setAttribute('role', 'status');
+	group.settings.append(status);
+	return group.container;
+};
+
+const bindTagPreferences = async (popup: HTMLElement): Promise<void> => {
+	const status = popup.querySelector('#oj-tag-preferences-status');
+	if (!status) {
+		return;
+	}
+	await Promise.all(
+		TAG_TOGGLES.map(async ({ id }) => {
+			const control = popup.querySelector<HTMLInputElement>(`#${id}`);
+			if (!control) {
+				return;
+			}
+			control.disabled = true;
+			try {
+				control.checked = await readTagDisplay(id);
+			} catch {
+				status.textContent = 'Could not load user tag preferences.';
+				return;
+			}
+			control.disabled = false;
+			control.addEventListener('change', async () => {
+				control.disabled = true;
+				try {
+					await setTagDisplay(id, control.checked);
+					status.textContent = '';
+				} catch {
+					control.checked = !control.checked;
+					status.textContent = 'Could not save the user tag preference.';
+				} finally {
+					control.disabled = false;
+				}
+			});
+		})
+	);
+};
+
 const createPopupContent = (doc: Document): HTMLElement => {
 	const main = doc.createElement('main');
 	main.className = 'oj-popup oj-popup--light';
@@ -222,7 +297,11 @@ const createPopupContent = (doc: Document): HTMLElement => {
 
 	readStoriesGroup.settings.append(showHiddenStoriesOptionLabel, readStoriesVisibilityLabel);
 	navigationGroup.settings.append(focusBoxLabel, openStoryNewTabLabel);
-	settingsList.append(readStoriesGroup.container, navigationGroup.container);
+	settingsList.append(
+		readStoriesGroup.container,
+		navigationGroup.container,
+		createTagSettingsGroup(doc)
+	);
 	main.append(header, settingsList, footer);
 	return main;
 };
@@ -236,6 +315,7 @@ export const renderPopupApp = async (doc: Document, root: HTMLElement): Promise<
 	root.replaceChildren(popup);
 
 	applyPopupTheme(popup, await getDarkModePreference());
+	await bindTagPreferences(popup);
 
 	const showHiddenStoriesOptionCheckbox = popup.querySelector<HTMLInputElement>(
 		`#${SHOW_HIDDEN_STORIES_OPTION_STORAGE_KEY}`
