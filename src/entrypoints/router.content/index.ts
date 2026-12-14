@@ -19,6 +19,7 @@ import {
 	PREFERENCES_UPDATED_MESSAGE_TYPE,
 } from '@/utils/preferences-live.ts';
 import { syncStoredTopbarColor } from '@/utils/topbar-color.ts';
+import type { ComponentFeature } from '@/utils/types.ts';
 import { version } from '../../../package.json';
 import './global.css';
 import { common } from '@/components/common/index.ts';
