@@ -1,6 +1,12 @@
 import type { ContentScriptContext } from '#imports';
 import { HNComment } from '@/components/comment/hn-comment.ts';
 import { syncMutedComments } from '@/components/comment/muted-comments.ts';
+import {
+	closeTagEditor,
+	createTagEditorTrigger,
+	isTagEditorOpen,
+} from '@/components/user/user-tag-editor.ts';
+import { authorTagUsername } from '@/components/user/user-tag-identity.ts';
 import { ACTION_BUTTON_CLASS, getActionButtonStyle } from '@/utils/action-button.ts';
 import { apiModule } from '@/utils/api.ts';
 import { dom } from '@/utils/dom.ts';
@@ -9,6 +15,7 @@ import { isMutedUser, toggleMutedUser } from '@/utils/muted-users.ts';
 
 const ONE_MONTH_MS = 30 * 24 * 60 * 60 * 1000;
 export const USER_INFO_HOVER_CLASS = 'oj_user_info_hover';
+const HOVER_SELECTOR = 'a:is(.hnuser, [href^="user?id="]):not(#me)';
 const USER_INFO_HOVER_STYLE_ID = 'oj-user-info-hover-style';
 const hoverCleanupByDocument = new WeakMap<Document, () => void>();
 
@@ -73,14 +80,6 @@ export const showUserInfoOnHover = (
 		doc.head.appendChild(style);
 	}
 
-	const allUsers = doc.querySelectorAll<HTMLAnchorElement>(
-		'a:is(.hnuser, [href^="user?id="]):not(#me)'
-	);
-	if (!allUsers.length) {
-		hoverCleanupByDocument.delete(doc);
-		return;
-	}
-
 	// Globals
 	const cachedData = new Map<string, HTMLDivElement>();
 	let activeTrigger: HTMLAnchorElement | null = null;
@@ -113,7 +112,7 @@ export const showUserInfoOnHover = (
 	};
 
 	const populateUserDiv = async (user: HTMLAnchorElement, userDivBox: HTMLDivElement) => {
-		const [userName] = user.textContent.trim().split(' ');
+		const userName = authorTagUsername(user);
 		if (!userName) {
 			return;
 		}
@@ -186,8 +185,8 @@ export const showUserInfoOnHover = (
 
 	const positionPopover = (trigger: HTMLAnchorElement, userDiv: HTMLDivElement): void => {
 		const triggerRect = trigger.getBoundingClientRect();
-		const left = window.scrollX + triggerRect.left;
-		const top = window.scrollY + triggerRect.bottom + 2;
+		const left = (doc.defaultView?.scrollX ?? 0) + triggerRect.left;
+		const top = (doc.defaultView?.scrollY ?? 0) + triggerRect.bottom + 2;
 
 		userDiv.style.left = `${left}px`;
 		userDiv.style.top = `${top}px`;
@@ -204,12 +203,20 @@ export const showUserInfoOnHover = (
 		loader.style.margin = '20px';
 		loader.classList.add('loader1');
 
-		popover.append(loader);
 		positionPopover(trigger, popover);
 		doc.body.append(popover);
 		activeTrigger = trigger;
 
-		return populateUserDiv(trigger, popover);
+		const currentPopover = popover;
+		const tagUsername = authorTagUsername(trigger);
+		// Keep the editor available even when the existing hover lookup is offline.
+		const details = doc.createElement('div');
+		details.append(loader);
+		if (tagUsername) {
+			currentPopover.append(createTagEditorTrigger(doc, tagUsername));
+		}
+		currentPopover.append(details);
+		return populateUserDiv(trigger, details);
 	}
 
 	function hidePopover(): void {
@@ -219,9 +226,19 @@ export const showUserInfoOnHover = (
 	}
 
 	const onMouseOver = (e: MouseEvent): Promise<void> => {
-		const trigger = (e.target as HTMLAnchorElement) || null;
+		const { target } = e;
+		const view = doc.defaultView;
+		const trigger =
+			view && target instanceof view.Element
+				? target.closest<HTMLAnchorElement>(HOVER_SELECTOR)
+				: null;
 
-		if (!trigger || activeTrigger === trigger) {
+		if (
+			!trigger ||
+			activeTrigger === trigger ||
+			popover?.contains(trigger) ||
+			isTagEditorOpen(doc)
+		) {
 			return Promise.resolve();
 		}
 
@@ -233,7 +250,11 @@ export const showUserInfoOnHover = (
 	};
 
 	const onMouseMove = (e: MouseEvent): void => {
-		if (!(activeTrigger && popover)) {
+		if (
+			!(activeTrigger && popover) ||
+			isTagEditorOpen(doc) ||
+			popover.contains(doc.activeElement)
+		) {
 			return;
 		}
 
@@ -271,24 +292,24 @@ export const showUserInfoOnHover = (
 	};
 
 	doc.addEventListener('mousemove', onMouseMove);
+	doc.addEventListener('mouseover', onMouseOver);
 
 	const cleanup = () => {
-		for (const user of allUsers) {
-			user.removeEventListener('mouseover', onMouseOver);
+		if (popover) {
+			closeTagEditor(doc, popover);
 		}
+		hidePopover();
+		style.remove();
+		doc.removeEventListener('mouseover', onMouseOver);
 		doc.removeEventListener('mousemove', onMouseMove);
 	};
 
 	hoverCleanupByDocument.set(doc, cleanup);
 
 	ctx.onInvalidated(() => {
-		cleanup();
 		if (hoverCleanupByDocument.get(doc) === cleanup) {
+			cleanup();
 			hoverCleanupByDocument.delete(doc);
 		}
 	});
-
-	for (const user of allUsers) {
-		user.addEventListener('mouseover', onMouseOver);
-	}
 };

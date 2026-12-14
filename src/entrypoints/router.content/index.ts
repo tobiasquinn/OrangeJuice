@@ -9,6 +9,7 @@ import { past } from '@/components/past/index.ts';
 import { story } from '@/components/story/index.ts';
 import { submit } from '@/components/submit/index.ts';
 import { user } from '@/components/user/index.ts';
+import { userTags } from '@/components/user/user-tags.ts';
 import { createClientServices } from '@/services/manager.ts';
 import { newActivityFetcher } from '@/utils/activity-fetcher.ts';
 import { enableDarkMode } from '@/utils/dark-mode.ts';
@@ -31,6 +32,7 @@ const components: ComponentFeature[] = [
 	submit,
 	follow,
 	user,
+	userTags,
 	past,
 	navbar,
 	footer,

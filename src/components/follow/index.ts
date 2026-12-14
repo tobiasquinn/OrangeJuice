@@ -7,6 +7,7 @@ import { darkModeToggle } from '@/components/navbar/dark-mode-toggle.ts';
 import { moreLinksDropdown } from '@/components/navbar/more-links-dropdown.ts';
 import { profileLinksDropdown } from '@/components/user/profile-links-dropdown.ts';
 import { showUserInfoOnHover } from '@/components/user/show-user-info-hover.ts';
+import { authorTagUsername, USER_TAG_LABEL_CLASS } from '@/components/user/user-tag-identity.ts';
 import type { HNItemInfo, HNUser } from '@/utils/api.ts';
 import { apiModule } from '@/utils/api.ts';
 import { dom } from '@/utils/dom.ts';
@@ -460,20 +461,6 @@ const ensureStyles = (doc: Document): void => {
 	style.id = FOLLOW_STYLE_ID;
 	style.textContent = FOLLOW_STYLES;
 	doc.head.append(style);
-};
-
-const extractUsernameFromAnchor = (anchor: HTMLAnchorElement): string | undefined => {
-	try {
-		const url = new URL(anchor.getAttribute('href') ?? '', paths.base);
-		if (url.pathname !== '/user') {
-			return;
-		}
-
-		const username = url.searchParams.get('id')?.trim();
-		return username || undefined;
-	} catch {
-		// Ignore invalid profile links.
-	}
 };
 
 const setButtonState = (
@@ -1381,7 +1368,12 @@ const attachButtonAfterNode = (
 	wrap.append(button);
 
 	const mutedMarker = target.parentNode.querySelector('.oj_muted_marker');
-	const insertBefore = mutedMarker ? mutedMarker.nextSibling : target.nextSibling;
+	const nextNode = target.nextSibling;
+	const adjacentTag =
+		nextNode instanceof Element && nextNode.classList.contains(USER_TAG_LABEL_CLASS)
+			? nextNode
+			: null;
+	const insertBefore = (mutedMarker ?? adjacentTag ?? target).nextSibling;
 	target.parentNode.insertBefore(wrap, insertBefore);
 	registerButton(ctx, doc, username, buttonsByUsername, button, currentUsername);
 };
@@ -1418,7 +1410,7 @@ const enhanceUserLinks = async (
 			continue;
 		}
 
-		const username = extractUsernameFromAnchor(anchor);
+		const username = authorTagUsername(anchor);
 		if (!(username && username !== currentUsername)) {
 			continue;
 		}

@@ -1,0 +1,115 @@
+.oj-user-tag {
+	--tag-bg: #e6e3dc;
+	--tag-ink: #302d27;
+	box-sizing: border-box;
+	display: inline-block;
+	max-inline-size: min(24ch, 35vw);
+	padding: 0.1em 0.45em;
+	margin-inline-start: 0.4em;
+	font:
+		600 0.85em / 1.25 Verdana,
+		sans-serif;
+	vertical-align: baseline;
+	color: var(--tag-ink);
+	overflow-wrap: anywhere;
+	white-space: pre-wrap;
+	background: var(--tag-bg);
+	border-radius: 0.3em;
+}
+
+.oj-user-tag--theme {
+	--tag-bg: #ffdfbd;
+}
+.oj-user-tag--red {
+	--tag-bg: #fbd7d5;
+}
+.oj-user-tag--orange {
+	--tag-bg: #f8dcaa;
+}
+.oj-user-tag--green {
+	--tag-bg: #cceacb;
+}
+.oj-user-tag--blue {
+	--tag-bg: #d1e5fa;
+}
+.oj-user-tag--purple {
+	--tag-bg: #ebdcf7;
+}
+
+.oj-dark-mode .oj-user-tag {
+	--tag-bg: #3f3b34;
+	--tag-ink: #fff5e8;
+}
+
+.oj-dark-mode .oj-user-tag--theme {
+	--tag-bg: #653614;
+}
+.oj-dark-mode .oj-user-tag--red {
+	--tag-bg: #6b2929;
+}
+.oj-dark-mode .oj-user-tag--orange {
+	--tag-bg: #633d11;
+}
+.oj-dark-mode .oj-user-tag--green {
+	--tag-bg: #254f34;
+}
+.oj-dark-mode .oj-user-tag--blue {
+	--tag-bg: #254b66;
+}
+.oj-dark-mode .oj-user-tag--purple {
+	--tag-bg: #523665;
+}
+
+.oj-tag-edit {
+	margin-inline-start: 0.5em;
+}
+
+.oj-tag-editor {
+	box-sizing: border-box;
+	width: min(26rem, calc(100vw - 2rem));
+	max-height: calc(100dvh - 2rem);
+	padding: 1rem;
+	overflow: auto;
+	font:
+		1rem / 1.45 Verdana,
+		sans-serif;
+	color: CanvasText;
+	overflow-wrap: anywhere;
+	background: Canvas;
+	border: 1px solid #8d6b4d;
+	border-radius: 0.5rem;
+}
+
+.oj-tag-editor::backdrop {
+	background: rgb(0 0 0 / 55%);
+}
+
+.oj-tag-editor h2 {
+	margin: 0 0 1rem;
+	font-size: 1.1em;
+}
+
+.oj-tag-editor fieldset {
+	min-inline-size: 0;
+	padding: 0;
+	margin: 0;
+	border: 0;
+}
+
+.oj-tag-editor label {
+	display: grid;
+	gap: 0.25rem;
+	margin-bottom: 0.75rem;
+}
+
+.oj-tag-editor textarea {
+	box-sizing: border-box;
+	inline-size: 100%;
+}
+
+.oj-tag-editor__actions {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 0.5rem;
+	margin-block: 0.75rem;
+}

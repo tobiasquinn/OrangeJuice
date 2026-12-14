@@ -434,6 +434,33 @@ describe('showUserInfoOnHover', () => {
 		expect(apiModule.getUserInfo).toHaveBeenCalledTimes(1);
 	});
 
+	it('keeps the tag editor open during hover dismissal even when user info is unavailable', async () => {
+		const userLink = createUserLink('Alice');
+		vi.mocked(apiModule.getUserInfo).mockResolvedValueOnce(null);
+		showUserInfoOnHover(mockCtx, document);
+		userLink.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
+		const trigger = document.querySelector<HTMLButtonElement>('.oj-tag-edit');
+		trigger?.click();
+		const dialog = document.querySelector('dialog');
+		await vi.waitFor(() => expect(dialog?.open).toBe(true));
+
+		document.body.dispatchEvent(
+			new MouseEvent('mousemove', {
+				bubbles: true,
+				clientX: 9999,
+				clientY: 9999,
+			})
+		);
+		expect(trigger?.isConnected).toBe(true);
+		await vi.waitFor(() => expect(dialog?.open).toBe(true));
+
+		for (const cleanup of cleanupFunctions) {
+			cleanup();
+		}
+		expect(dialog?.isConnected).toBe(false);
+		expect(trigger?.isConnected).toBe(false);
+	});
+
 	it('should show loader while fetching user data', async () => {
 		const userLink = createUserLink('testuser');
 
