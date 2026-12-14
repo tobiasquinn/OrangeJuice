@@ -11,7 +11,7 @@ export default defineConfig({
 				data_collection_permissions: {
 					required: ['none'],
 				},
-				id: 'hello@oj-hn.com',
+				id: 'oj-hn@tobiasquinn.com',
 			},
 		},
 		description: 'Orange Juice makes Hacker News sweeter',
