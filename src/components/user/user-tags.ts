@@ -10,7 +10,7 @@ import type { ComponentFeature } from '@/utils/types.ts';
 import { readTagDisplay, TAG_DISPLAY_KEYS, watchTagDisplay } from '@/utils/user-tag-preferences.ts';
 import { readUserTags, type UserTag, watchUserTags } from '@/utils/user-tags.ts';
 
-const AUTHOR_SELECTOR = 'a.hnuser';
+const AUTHOR_SELECTOR = 'a.hnuser, :is(.comhead, .subtext, .subline) > a[href*="user?"]';
 const cleanups = new WeakMap<Document, () => void>();
 
 export const renderUserTags = async (

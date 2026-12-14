@@ -32,6 +32,23 @@ describe('user tag display and editing', () => {
 		}
 	});
 
+	it.each([
+		{ container: 'comhead', view: 'comment header' },
+		{ container: 'subline', view: 'story metadata' },
+	])('labels classless author links in $view', async ({ container }) => {
+		const markup = `<span class="${container}"><a href="user?id=Alice">Alice</a> <span class="age"><a href="item?id=1">1 hour ago</a></span></span>`;
+		document.body.innerHTML = `${markup}<p><a href="user?id=Alice">Alice</a></p>`;
+		await renderUserTags(ctx, document);
+
+		const initialAuthor = document.querySelector(`.${container} > a`);
+		expect(labels()).toHaveLength(1);
+		expect(initialAuthor?.nextSibling).toBe(labels()[0]);
+		expect(labels()[0]?.textContent).toBe(alice.tag);
+
+		document.body.insertAdjacentHTML('beforeend', markup);
+		await vi.waitFor(() => expect(labels()).toHaveLength(2));
+	});
+
 	it('updates repeated author links, added comments and reassigned anchors while signed out', async () => {
 		document.body.innerHTML = `<table><tbody>
 			<tr><td><a class="hnuser" href="user?id=Alice">display name</a><button type="button">Follow</button></td></tr>

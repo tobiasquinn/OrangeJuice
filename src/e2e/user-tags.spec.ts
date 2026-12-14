@@ -5,12 +5,16 @@ import { type BrowserContext, chromium, expect, test } from '@playwright/test';
 
 const HN = 'https://news.ycombinator.com';
 const extension = resolve('.output/chrome-mv3');
-const author = '<a class="hnuser" href="user?id=Alice">Alice</a>';
+const author = '<a href="user?id=Alice">Alice</a>';
+const storyMeta = `<span class="subline"><span class="score">5 points</span> by ${author}</span>`;
+const commentMeta = `<span class="comhead">${author} <span class="age"><a href="item?id=2">1 hour ago</a></span></span>`;
 const fixture = (path: string) => {
-	const content =
-		path === '/user'
-			? '<table><tbody><tr><td>user:</td><td>Alice</td></tr></tbody></table>'
-			: `<p>${author}</p><p>${author}</p>`;
+	let content = `<p>${storyMeta}</p><p>${storyMeta}</p>`;
+	if (path === '/user') {
+		content = '<table><tbody><tr><td>user:</td><td>Alice</td></tr></tbody></table>';
+	} else if (path === '/item') {
+		content = `<p>${storyMeta}</p><p>${commentMeta}</p>`;
+	}
 	return `<!doctype html><html lang="en"><head><title>Hacker News</title></head><body>${content}</body></html>`;
 };
 const fixtureRecords = Array.from(
@@ -56,8 +60,10 @@ test.describe('local user tags', () => {
 			({ context } = first);
 			const profilePage = await context.newPage();
 			const listing = await context.newPage();
+			const discussion = await context.newPage();
 			await profilePage.goto(`${HN}/user?id=Alice`);
 			await listing.goto(`${HN}/news`);
+			await discussion.goto(`${HN}/item?id=1`);
 			const popup = await context.newPage();
 			await popup.goto(`${first.extensionUrl}/popup.html`);
 			const newTab = context.waitForEvent('page', {
@@ -77,14 +83,17 @@ test.describe('local user tags', () => {
 			await transfer.getByRole('button', { name: 'Import tags' }).click();
 			await expect(transfer.locator('#import-status')).toHaveText('Imported 1001 user tags.');
 
-			const labels = listing.locator('.oj-user-tag');
+			const labels = listing.locator('.subline > a + .oj-user-tag');
+			const commentLabel = discussion.locator('.comhead > a + .oj-user-tag');
 			await expect(labels).toHaveText(['First, label', 'First, label']);
+			await expect(commentLabel).toHaveText('First, label');
 			const preferences = await context.newPage();
 			await preferences.goto(`${first.extensionUrl}/popup.html`);
 			await preferences.getByRole('checkbox', { name: 'Show tag colours' }).uncheck();
 			await expect(labels.first()).toHaveClass('oj-user-tag');
 			await preferences.getByRole('checkbox', { name: 'Show user tags' }).uncheck();
 			await expect(labels).toHaveCount(0);
+			await expect(commentLabel).toHaveCount(0);
 			await preferences.getByRole('checkbox', { name: 'Show user tags' }).check();
 			await preferences.getByRole('checkbox', { name: 'Show tag colours' }).check();
 
@@ -106,6 +115,7 @@ test.describe('local user tags', () => {
 			await editor.getByRole('button', { name: 'Save' }).click();
 			await expect(labels.first()).toHaveClass('oj-user-tag oj-user-tag--green');
 			await expect(labels.first()).toHaveText(edited.replace('\n', ' '));
+			await expect(commentLabel).toHaveText(edited.replace('\n', ' '));
 			await expect(labels.first().locator('img')).toHaveCount(0);
 			await expect(labels.first()).toHaveCSS('background-color', 'rgb(204, 234, 203)');
 			await listing.locator('html').evaluate((root) => root.classList.add('oj-dark-mode'));
