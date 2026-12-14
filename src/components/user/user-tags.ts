@@ -37,7 +37,8 @@ export const renderUserTags = async (
 	}
 
 	let tags: ReadonlyMap<string, UserTag> = new Map();
-	let visible = true;
+	let visible = false;
+	let initialized = false;
 	let colors = true;
 	let active = true;
 	const authors = new Map<HTMLAnchorElement, string>();
@@ -49,7 +50,7 @@ export const renderUserTags = async (
 	};
 
 	const paint = (target: HTMLElement, username: string) => {
-		const tag = visible ? tags.get(username) : undefined;
+		const tag = initialized && visible ? tags.get(username) : undefined;
 		if (!(tag && target.isConnected)) {
 			removeLabel(target);
 			return;
@@ -67,7 +68,7 @@ export const renderUserTags = async (
 		}
 		labels.set(target, label);
 		if (target === profileCell) {
-			if (label.nextSibling !== profileButton || label.parentNode !== target) {
+			if (label.nextSibling !== profileButton) {
 				profileButton?.before(label);
 			}
 		} else if (target.nextSibling !== label) {
@@ -212,6 +213,7 @@ export const renderUserTags = async (
 		}),
 	]);
 	if (active) {
+		initialized = true;
 		repaint();
 	}
 };

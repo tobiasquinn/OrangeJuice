@@ -2,7 +2,6 @@ import {
 	readUserTags,
 	removeUserTag,
 	TAG_COLORS,
-	type TagColor,
 	tagColorLabel,
 	upsertUserTag,
 } from '@/utils/user-tags.ts';
@@ -10,12 +9,20 @@ import './user-tags.css';
 
 interface ActiveEditor {
 	close: () => void;
+	dialog: HTMLDialogElement;
 	trigger: HTMLButtonElement;
 }
 
 const editors = new WeakMap<Document, ActiveEditor>();
 
-export const isTagEditorOpen = (doc: Document): boolean => editors.has(doc);
+export const isTagEditorOpen = (doc: Document): boolean => {
+	const editor = editors.get(doc);
+	if (editor && !editor.dialog.isConnected) {
+		editor.close();
+		return false;
+	}
+	return !!editor;
+};
 
 export const closeTagEditor = (doc: Document, owner?: HTMLElement): void => {
 	const editor = editors.get(doc);
@@ -78,7 +85,7 @@ const showTagEditor = async (doc: Document, username: string, trigger: HTMLButto
 
 	let saving = false;
 	const close = () => {
-		if (!dialog.isConnected) {
+		if (editors.get(doc)?.dialog !== dialog) {
 			return;
 		}
 		editors.delete(doc);
@@ -129,13 +136,19 @@ const showTagEditor = async (doc: Document, username: string, trigger: HTMLButto
 			text.focus();
 			return;
 		}
-		await persist(() => upsertUserTag({ username, tag, color: select.value as TagColor }));
+		const color = TAG_COLORS.find((value) => value === select.value);
+		if (!color) {
+			feedback.textContent = 'Choose a tag colour.';
+			select.focus();
+			return;
+		}
+		await persist(() => upsertUserTag({ username, tag, color }));
 	});
 	remove.addEventListener('click', async () => {
 		await persist(() => removeUserTag(username));
 	});
 
-	editors.set(doc, { trigger, close });
+	editors.set(doc, { dialog, trigger, close });
 	doc.body.append(dialog);
 	dialog.showModal();
 

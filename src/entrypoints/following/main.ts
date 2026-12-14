@@ -7,9 +7,14 @@ import { USERNAME_STORAGE_KEY } from '@/utils/dom.ts';
 import lStorage from '@/utils/local-storage.ts';
 import '../router.content/global.css';
 
+const followingContext = {
+	onInvalidated: () => undefined,
+} as unknown as ContentScriptContext;
+
 const pageContext = {
 	onInvalidated: (cleanup: () => void) => {
 		window.addEventListener('pagehide', cleanup, { once: true });
+		return () => window.removeEventListener('pagehide', cleanup);
 	},
 } as unknown as ContentScriptContext;
 
@@ -17,7 +22,7 @@ const currentUsername = (await lStorage.getItem<string>(USERNAME_STORAGE_KEY)) ?
 
 document.title = 'Following';
 await enableDarkMode();
-await renderFollowingPage(pageContext, document, {
+await renderFollowingPage(followingContext, document, {
 	currentUsername,
 	includeNavEnhancements: true,
 });
