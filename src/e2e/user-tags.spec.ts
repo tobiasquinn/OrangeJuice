@@ -255,6 +255,35 @@ test.describe('private user tag sync', () => {
 					(await indexedDB.databases()).map((database) => database.name)
 				)
 			).not.toContain('oj-tag-credentials');
+			const cdp = await context.newCDPSession(listing);
+			const contexts: number[] = [];
+			cdp.on('Runtime.executionContextCreated', ({ context: executionContext }) => {
+				if (executionContext.auxData?.type === 'isolated') {
+					contexts.push(executionContext.id);
+				}
+			});
+			await cdp.send('Runtime.enable');
+			const evaluations = await Promise.all(
+				contexts.map((contextId) =>
+					cdp.send('Runtime.evaluate', {
+						contextId,
+						expression:
+							"(async () => typeof chrome?.runtime?.id === 'string' ? { storage: JSON.stringify(await chrome.storage.local.get(null)), databases: (await indexedDB.databases()).map(d => d.name), syncStatus: await chrome.runtime.sendMessage({type:'oj:tag-sync',action:'status'}).catch(() => null) } : null)()",
+						awaitPromise: true,
+						returnByValue: true,
+					})
+				)
+			);
+			const contentResults = evaluations.flatMap(({ result }) =>
+				result.value ? [result.value] : []
+			);
+			expect(contentResults.length).toBeGreaterThan(0);
+			for (const result of contentResults) {
+				expect(result.storage).not.toContain('synthetic-test-token');
+				expect(result.databases).not.toContain('oj-tag-credentials');
+				expect(result.syncStatus ?? null).toBeNull();
+			}
+			await cdp.detach();
 			const profilePage = await context.newPage();
 			await profilePage.goto(`${HN}/user?id=Alice`);
 			online = false;
