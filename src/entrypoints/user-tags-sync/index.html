@@ -14,7 +14,11 @@
 				<input id="origin" placeholder="https://tags.example.com" required type="url">
 				<label for="token">Bearer token</label>
 				<input autocomplete="off" id="token" required type="password">
-				<button type="submit">Test connection and enable / reset sync</button>
+				<button type="submit" value="test">Test connection</button>
+				<button type="submit" value="connect">
+					Test connection and enable / reset sync
+				</button>
+				<p id="connection-status" role="status"></p>
 			</form>
 			<p>
 				<button id="disable" type="button">Disable sync</button>

@@ -1,6 +1,8 @@
 import { browser } from '#imports';
-import { serverOrigin } from '@/utils/user-tag-api.ts';
+import lStorage from '@/utils/local-storage.ts';
+import { serverOrigin, serverPermission } from '@/utils/user-tag-api.ts';
 import { type SyncRecord, syncRecordSchema } from '@/utils/user-tag-sync-state.ts';
+import { decodeRecord, USER_TAGS_STORAGE_KEY } from '@/utils/user-tags.ts';
 import './style.css';
 
 const required = <T extends Element>(selector: string): T => {
@@ -15,6 +17,7 @@ const origin = required<HTMLInputElement>('#origin');
 const token = required<HTMLInputElement>('#token');
 const form = required<HTMLFormElement>('#connect');
 const status = required<HTMLElement>('#status');
+const connectionStatus = required<HTMLElement>('#connection-status');
 const error = required<HTMLElement>('#error');
 const conflicts = required<HTMLElement>('#conflicts');
 const disable = required<HTMLButtonElement>('#disable');
@@ -29,6 +32,7 @@ const command = async (action: string, fields: Record<string, unknown> = {}) => 
 	return syncRecordSchema.parse(response.record);
 };
 
+let reviewSignature = '';
 const render = (record: SyncRecord) => {
 	const { link } = record;
 	if (!origin.value && link) {
@@ -40,6 +44,11 @@ const render = (record: SyncRecord) => {
 		? `${link.enabled ? 'Enabled' : 'Disabled'} · ${link.queue.length} pending · ${link.conflicts.length} awaiting review · Last success: ${link.lastSuccess ? new Date(link.lastSuccess).toLocaleString() : 'Never'}`
 		: 'Sync is disabled.';
 	error.textContent = link?.error ?? '';
+	const nextSignature = JSON.stringify([link?.enabled, link?.conflicts]);
+	if (reviewSignature === nextSignature) {
+		return;
+	}
+	reviewSignature = nextSignature;
 	conflicts.replaceChildren();
 	for (const conflict of link?.conflicts ?? []) {
 		const local = record.tags.find((tag) => tag.username === conflict.server.username);
@@ -77,19 +86,38 @@ const perform = async (task: () => Promise<SyncRecord>) => {
 
 form.addEventListener('submit', (event) => {
 	event.preventDefault();
+	connectionStatus.textContent = '';
+	const action =
+		event.submitter instanceof HTMLButtonElement && event.submitter.value === 'test'
+			? 'test'
+			: 'connect';
 	void perform(async () => {
 		const server = serverOrigin(origin.value);
-		if (!(await browser.permissions.request({ origins: [`${server}/*`] }))) {
+		if (!(await browser.permissions.request({ origins: [serverPermission(server)] }))) {
 			throw new Error('Server access denied. Grant access to enable sync.');
 		}
 		try {
-			return await command('connect', { origin: server, token: token.value });
+			const record = await command(action, { origin: server, token: token.value });
+			if (action === 'test') {
+				connectionStatus.textContent = 'Connection succeeded.';
+			}
+			return record;
 		} finally {
-			token.value = '';
+			if (action === 'connect') {
+				token.value = '';
+			}
 		}
 	});
 });
 disable.addEventListener('click', () => void perform(() => command('disable')));
 sync.addEventListener('click', () => void perform(() => command('sync')));
 refresh.addEventListener('click', () => void perform(() => command('status')));
+const unwatch = lStorage.watch<unknown>(USER_TAGS_STORAGE_KEY, (stored) => {
+	try {
+		render(decodeRecord(stored));
+	} catch {
+		error.textContent = 'Could not read saved sync state.';
+	}
+});
+window.addEventListener('pagehide', unwatch, { once: true });
 void perform(() => command('status'));
