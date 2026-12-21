@@ -2,9 +2,13 @@ import { z } from 'zod';
 import { browser } from '#imports';
 import lStorage from '@/utils/local-storage.ts';
 
-import { TAG_COLORS, type SyncRecord, syncRecordSchema } from './user-tag-sync-state.ts';
+import {
+	type SyncRecord,
+	syncRecordSchema,
+	SYNC_TAG_COLORS as TAG_COLORS,
+} from './user-tag-sync-state.ts';
 
-export { TAG_COLORS };
+export { SYNC_TAG_COLORS as TAG_COLORS } from './user-tag-sync-state.ts';
 export type TagColor = (typeof TAG_COLORS)[number];
 
 export interface UserTag {
@@ -45,7 +49,10 @@ export const decodeRecord = (stored: unknown): SyncRecord => {
 		return current.data;
 	}
 	const legacy = snapshotSchema.safeParse(stored);
-	if (!legacy.success || new Set(legacy.data.tags.map((tag) => tag.username)).size !== legacy.data.tags.length) {
+	if (
+		!legacy.success ||
+		new Set(legacy.data.tags.map((tag) => tag.username)).size !== legacy.data.tags.length
+	) {
 		throw new Error(SNAPSHOT_ERROR);
 	}
 	return { version: 2, tags: legacy.data.tags, link: null };
@@ -79,7 +86,7 @@ export const watchUserTags = (onUpdate: (update: TagUpdate) => void): (() => voi
 
 export const createUserTagWriter = (onEdit: () => void = () => undefined) => {
 	let pending = Promise.resolve();
-	const update = (change: (record: SyncRecord) => boolean | void): Promise<void> => {
+	const update = (change: (record: SyncRecord) => boolean | undefined): Promise<void> => {
 		const write = pending.then(async () => {
 			const record = await readTagRecord();
 			if (change(record) === false) {
@@ -101,22 +108,27 @@ export const createUserTagWriter = (onEdit: () => void = () => undefined) => {
 		}
 		await update((record) => {
 			const tags = new Map(record.tags.map((tag) => [tag.username, tag]));
-			const changes = mutation.data.action === 'remove'
-				? [[mutation.data.username, null] as const]
-				: mutation.data.tags.map((tag) => [tag.username, tag] as const);
+			const changes =
+				mutation.data.action === 'remove'
+					? [[mutation.data.username, null] as const]
+					: mutation.data.tags.map((tag) => [tag.username, tag] as const);
 			for (const [username, value] of changes) {
 				if (value) {
 					tags.set(username, value);
 				} else {
 					tags.delete(username);
 				}
-				const link = record.link;
+				const { link } = record;
 				if (link) {
 					link.queue.push({
-						id: crypto.randomUUID(), username, value,
+						id: crypto.randomUUID(),
+						username,
+						value,
 						base: link.bases.find((row) => row.username === username)?.revision ?? 0,
 					});
-					const conflict = link.conflicts.find((item) => item.server.username === username);
+					const conflict = link.conflicts.find(
+						(item) => item.server.username === username
+					);
 					if (conflict) {
 						conflict.id = crypto.randomUUID();
 					}
@@ -133,8 +145,10 @@ export const registerUserTagWriter = (write = createUserTagWriter()): void => {
 	browser.runtime.onMessage.addListener((message: unknown, sender, respond) => {
 		if (
 			sender.id !== browser.runtime.id ||
-			(!sender.url?.startsWith(browser.runtime.getURL('/')) &&
-			 !sender.url?.startsWith('https://news.ycombinator.com/')) ||
+			!(
+				sender.url?.startsWith(browser.runtime.getURL('/')) ||
+				sender.url?.startsWith('https://news.ycombinator.com/')
+			) ||
 			!message ||
 			typeof message !== 'object' ||
 			!('type' in message && message.type === WRITE_MESSAGE && 'mutation' in message)
