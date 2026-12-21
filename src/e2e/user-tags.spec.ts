@@ -171,6 +171,12 @@ test.describe('private user tag sync', () => {
 		let revision = 1;
 		let remote = { tag: 'Remote label', color: 'purple', revision };
 		let deleted = false;
+		let holdUpload = false;
+		let uploadStarted = false;
+		let releaseUpload: (() => void) | undefined;
+		const heldUpload = new Promise<void>((complete) => {
+			releaseUpload = complete;
+		});
 		const routeServer = async (browserContext: BrowserContext) => {
 			await browserContext.route(`${server}/v1/tags**`, async (route) => {
 				if (!online) {
@@ -180,6 +186,12 @@ test.describe('private user tag sync', () => {
 				const request = route.request();
 				expect(request.headers().authorization).toBe('Bearer synthetic-test-token');
 				if (request.method() === 'PUT') {
+					if (holdUpload) {
+						uploadStarted = true;
+						await heldUpload;
+						await route.abort().catch(() => undefined);
+						return;
+					}
 					const body = request.postDataJSON();
 					expect(body.expectedRevision).toBe(remote.revision);
 					revision += 1;
@@ -314,7 +326,41 @@ test.describe('private user tag sync', () => {
 			revision += 1;
 			await review.getByRole('button', { name: 'Sync now' }).click();
 			await expect(tab.locator('.oj-user-tag')).toHaveCount(0);
+
+			// Switch servers during a pending upload. The new server must receive only
+			// its own credential and a full read before any new review decisions.
+			holdUpload = true;
+			const beforeSwitch = await context.newPage();
+			await beforeSwitch.goto(`${HN}/user?id=Alice`);
+			await beforeSwitch.getByRole('button', { name: 'Edit tag' }).click();
+			const beforeSwitchEditor = beforeSwitch.getByRole('dialog', {
+				name: 'Edit tag for Alice',
+			});
+			await beforeSwitchEditor
+				.getByRole('textbox', { name: 'Tag' })
+				.fill('Queued on first server');
+			await beforeSwitchEditor.getByRole('button', { name: 'Save' }).click();
+			await expect.poll(() => uploadStarted).toBe(true);
+			await context.route(`${HN}/v1/tags**`, async (route) => {
+				expect(route.request().method()).toBe('GET');
+				expect(route.request().headers().authorization).toBe(
+					'Bearer second-synthetic-token'
+				);
+				await route.fulfill({
+					headers: { ETag: '"0"' },
+					json: { revision: 0, tags: {}, deleted: {} },
+				});
+			});
+			await review.getByLabel('HTTPS server URL').fill(HN);
+			await review.getByLabel('Bearer token').fill('second-synthetic-token');
+			await review
+				.getByRole('button', { name: 'Test connection and enable / reset sync' })
+				.click();
+			await expect(review.locator('#conflicts')).toContainText('Queued on first server');
+			releaseUpload?.();
+			await expect(beforeSwitch.locator('.oj-user-tag')).toHaveText('Queued on first server');
 		} finally {
+			releaseUpload?.();
 			await context?.close();
 			await rm(profile, { force: true, recursive: true });
 		}
