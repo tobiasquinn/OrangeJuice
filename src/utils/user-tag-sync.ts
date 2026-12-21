@@ -20,6 +20,13 @@ import {
 } from './user-tags.ts';
 
 const ALARM = 'oj-tag-sync';
+const sameRow = (first: ServerRow, second: ServerRow): boolean =>
+	first.username === second.username &&
+	first.revision === second.revision &&
+	first.state === second.state &&
+	(first.state !== 'live' ||
+		(second.state === 'live' && first.tag === second.tag && first.color === second.color));
+
 const matches = (local: UserTag | undefined, row: ServerRow) =>
 	row.state === 'live' ? local?.tag === row.tag && local.color === row.color : !local;
 
@@ -52,7 +59,7 @@ export const applySnapshot = (record: SyncRecord, snapshot: Snapshot) => {
 		}
 		const requiresReview = link.reviewing && (local || pending.has(username));
 		if (conflict || requiresReview) {
-			if (!conflict || JSON.stringify(conflict.server) !== JSON.stringify(row)) {
+			if (!(conflict && sameRow(conflict.server, row))) {
 				conflicts.set(username, { id: crypto.randomUUID(), server: row });
 			}
 			continue;
@@ -101,6 +108,7 @@ export const acknowledgeOperation = (
 
 export const registerTagSync = () => {
 	let controller: AbortController | undefined;
+	let configurationController: AbortController | undefined;
 	let running = false;
 	let requested = false;
 	let configuring = false;
@@ -125,7 +133,7 @@ export const registerTagSync = () => {
 	// biome-ignore lint/complexity/noExcessiveCognitiveComplexity: Keep the sync lifecycle and failure handling together.
 	const run = async () => {
 		const { link } = await readTagRecord();
-		if (!link?.enabled || link.paused) {
+		if (configuring || !link?.enabled || link.paused) {
 			return;
 		}
 		controller = new AbortController();
@@ -259,13 +267,14 @@ export const registerTagSync = () => {
 	});
 	browser.permissions.onRemoved.addListener(() => {
 		controller?.abort();
+		configurationController?.abort();
 		trigger(true);
 	});
 	browser.runtime.onStartup.addListener(() => void schedule().catch(() => undefined));
 	void schedule().catch(() => undefined);
 
 	// biome-ignore lint/complexity/noExcessiveCognitiveComplexity: Each command validates and commits its own state transition.
-	const configure = async (message: Record<string, unknown>) => {
+	const configure = async (message: Record<string, unknown>, signal?: AbortSignal) => {
 		switch (message.action) {
 			case 'status':
 				return await readTagRecord();
@@ -288,8 +297,9 @@ export const registerTagSync = () => {
 				const snapshot = await createTagApi(
 					origin,
 					message.token,
-					new AbortController().signal
+					signal ?? new AbortController().signal
 				).snapshot();
+				signal?.throwIfAborted();
 				if (!snapshot) {
 					throw new Error('Expected a complete snapshot.');
 				}
@@ -300,6 +310,7 @@ export const registerTagSync = () => {
 				const id = crypto.randomUUID();
 				await accessToken(id, message.token);
 				await writer.update((record) => {
+					signal?.throwIfAborted();
 					const old = record.link;
 					if (
 						record.tags.some(
@@ -369,8 +380,9 @@ export const registerTagSync = () => {
 				const fresh = await createTagApi(
 					reviewed.origin,
 					credential,
-					new AbortController().signal
+					signal ?? new AbortController().signal
 				).snapshot();
+				signal?.throwIfAborted();
 				if (fresh) {
 					await writer.update((record) => {
 						if (record.link?.id !== reviewed.id) {
@@ -381,7 +393,7 @@ export const registerTagSync = () => {
 							const row =
 								rows.get(conflict.server.username) ??
 								absent(conflict.server.username);
-							if (JSON.stringify(row) !== JSON.stringify(conflict.server)) {
+							if (!sameRow(row, conflict.server)) {
 								conflict.id = crypto.randomUUID();
 								conflict.server = row;
 							}
@@ -435,14 +447,23 @@ export const registerTagSync = () => {
 		) {
 			return;
 		}
+		if ('action' in message && (message.action === 'disable' || message.action === 'connect')) {
+			controller?.abort();
+			configurationController?.abort();
+		}
 		const result = configuration.then(async () => {
 			if ('action' in message && message.action !== 'status' && message.action !== 'sync') {
 				configuring = true;
 				controller?.abort();
+				configurationController = new AbortController();
 				try {
-					return await configure(message as Record<string, unknown>);
+					return await configure(
+						message as Record<string, unknown>,
+						configurationController.signal
+					);
 				} finally {
 					configuring = false;
+					configurationController = undefined;
 					trigger(true);
 				}
 			}
