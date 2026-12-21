@@ -98,16 +98,12 @@ describe('Tag service', () => {
 		expect(store.revision()).toBe(0);
 	});
 
-	it.each([
-		'%2F',
-		'%5C',
-		'%00',
-		'%20',
-		'%ZZ',
-		'a'.repeat(MAX_USERNAME + 1),
-	])('rejects invalid segment %s', async (segment) => {
-		expect((await write('PUT', `${TAGS}/${segment}`, LIVE)).status).toBe(400);
-	});
+	it.each(['%2F', '%5C', '%00', '%20', '%ZZ', 'a'.repeat(MAX_USERNAME + 1)])(
+		'rejects invalid segment %s',
+		async (segment) => {
+			expect((await write('PUT', `${TAGS}/${segment}`, LIVE)).status).toBe(400);
+		},
+	);
 
 	it.each([
 		'',

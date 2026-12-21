@@ -59,9 +59,9 @@
         group: "{{ item.group }}"
         mode: "{{ item.mode }}"
       loop:
-        - { path: /opt/hn-sync, owner: root, group: root, mode: '0755' }
-        - { path: /etc/hn-sync, owner: root, group: root, mode: '0700' }
-        - { path: /var/lib/hn-sync, owner: hn-sync, group: hn-sync, mode: '0700' }
+        - { path: /opt/hn-sync, owner: root, group: root, mode: "0755" }
+        - { path: /etc/hn-sync, owner: root, group: root, mode: "0700" }
+        - { path: /var/lib/hn-sync, owner: hn-sync, group: hn-sync, mode: "0700" }
 
     - name: Stage the standalone backend
       ansible.builtin.copy:
@@ -69,7 +69,7 @@
         dest: /opt/hn-sync/.candidate
         owner: root
         group: root
-        mode: '0755'
+        mode: "0755"
 
     - name: Verify the staged binary runs on this host
       ansible.builtin.command:
@@ -83,7 +83,7 @@
         dest: /etc/hn-sync/hn-sync.env
         owner: root
         group: root
-        mode: '0600'
+        mode: "0600"
       diff: false
       no_log: true
       register: hn_sync_env
@@ -95,7 +95,7 @@
         dest: /opt/hn-sync/hn-sync
         owner: root
         group: root
-        mode: '0755'
+        mode: "0755"
       register: hn_sync_binary
       when: not ansible_check_mode
 
@@ -105,7 +105,7 @@
         dest: /etc/systemd/system/hn-sync.service
         owner: root
         group: root
-        mode: '0644'
+        mode: "0644"
       register: hn_sync_unit
 
     - name: Install the online backup script
@@ -114,7 +114,7 @@
         dest: /opt/hn-sync/backup.sh
         owner: root
         group: root
-        mode: '0755'
+        mode: "0755"
 
     - name: Install the daily backup units
       ansible.builtin.copy:
@@ -122,7 +122,7 @@
         dest: "/etc/systemd/system/{{ item }}"
         owner: root
         group: root
-        mode: '0644'
+        mode: "0644"
       loop: [hn-sync-backup.service, hn-sync-backup.timer]
       register: hn_sync_backup_units
 
@@ -137,7 +137,7 @@
             dest: /opt/hn-sync/.active-release
             owner: root
             group: root
-            mode: '0600'
+            mode: "0600"
           check_mode: true
           diff: false
           register: hn_sync_release
@@ -169,7 +169,7 @@
             dest: /opt/hn-sync/.active-release
             owner: root
             group: root
-            mode: '0600'
+            mode: "0600"
           diff: false
 
         - name: Enable the daily backup timer

@@ -6,13 +6,13 @@ This contract is shared by [OJ Phase 3](../PHASE3.md) and [Harmonic Phase 4](../
 
 Use HTTPS and send `Authorization: Bearer <token>` on every request, including conditional reads and transfers. Send JSON writes as UTF-8 with `Content-Type: application/json`. The service allows up to 3,149,824 request body bytes. It accepts exact, trimmed case-sensitive usernames of 1–256 UTF-16 code units. Encode each username as one URL path segment. Username separators `/` and `\`, control characters, unpaired surrogates and the dot segments `.` and `..` are invalid. Tag text is trimmed, must contain 1–524,288 UTF-16 code units after trimming, and may include internal whitespace and line breaks. NUL and unpaired surrogates are invalid. The six JSON colors are `theme`, `red`, `orange`, `green`, `blue` and `purple`. Revisions are nonnegative safe integers. DELETE uses one canonical decimal query parameter.
 
-| Request | Success |
-| --- | --- |
-| `GET /v1/tags` | `200` with global `revision`, a `tags` map of live `{tag,color,revision}` entries, and a disjoint `deleted` map of username to tombstone revision. The quoted global revision is the `ETag`. A matching `If-None-Match` returns a bodyless `304` with that ETag. |
-| `PUT /v1/tags/{username}` | With `{tag,color,expectedRevision}`, returns `200` and the live row envelope. |
-| `DELETE /v1/tags/{username}?expectedRevision=2` | Returns `200` and the deleted or absent row envelope. |
-| `POST /v1/tags/import` | With `{csv}`, returns `200` and a preview. With `{csv,digest,revision}`, returns `200` and counts plus the resulting global revision. |
-| `GET /v1/tags/export` | `200` and a UTF-8 `text/csv` attachment of live rows, named `HarmonicUserTagsYYYY-MM-DD.csv` using the UTC date. |
+| Request                                         | Success                                                                                                                                                                                                                                                          |
+| ----------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /v1/tags`                                  | `200` with global `revision`, a `tags` map of live `{tag,color,revision}` entries, and a disjoint `deleted` map of username to tombstone revision. The quoted global revision is the `ETag`. A matching `If-None-Match` returns a bodyless `304` with that ETag. |
+| `PUT /v1/tags/{username}`                       | With `{tag,color,expectedRevision}`, returns `200` and the live row envelope.                                                                                                                                                                                    |
+| `DELETE /v1/tags/{username}?expectedRevision=2` | Returns `200` and the deleted or absent row envelope.                                                                                                                                                                                                            |
+| `POST /v1/tags/import`                          | With `{csv}`, returns `200` and a preview. With `{csv,digest,revision}`, returns `200` and counts plus the resulting global revision.                                                                                                                            |
+| `GET /v1/tags/export`                           | `200` and a UTF-8 `text/csv` attachment of live rows, named `HarmonicUserTagsYYYY-MM-DD.csv` using the UTC date.                                                                                                                                                 |
 
 Browser calls originate in the OJ background extension context using the configured host permission. Android uses native HTTPS requests. The service sends `Cache-Control: private, no-store`. Each client persists the ETag of its last fully applied snapshot and sends it explicitly.
 
@@ -32,12 +32,12 @@ For confirmation, send the exact CSV string as previewed, including its line end
 
 The JSON error envelope is `{"error":{"code":"invalid_input","message":"Invalid request fields."}}`. Branch on status and code. A transport-level rejection can have an empty or non-JSON body.
 
-| Status | Codes and behavior |
-| --- | --- |
-| `400` | `invalid_input`, `invalid_json`, `malformed_csv`, `unsupported_csv_schema` or `empty_csv`. Fix the input before retrying. |
-| `401` | `unauthorized` for missing, wrong or revoked credentials. Includes `WWW-Authenticate: Bearer`. Pause sync until credentials are fixed. |
-| `404` | `not_found` for an unknown method and path combination. |
-| `409` | `revision_conflict` includes `current` for row review. `stale_preview` calls for a new import review. |
-| `413` | `body_too_large` or `csv_too_large`. The server or proxy can reject oversized bodies before the handler. |
-| `415` | `unsupported_media_type` for a JSON request with a missing or unsupported Content-Type. |
-| `500` | `internal_error` with a generic message. Writes remain atomic. |
+| Status | Codes and behavior                                                                                                                     |
+| ------ | -------------------------------------------------------------------------------------------------------------------------------------- |
+| `400`  | `invalid_input`, `invalid_json`, `malformed_csv`, `unsupported_csv_schema` or `empty_csv`. Fix the input before retrying.              |
+| `401`  | `unauthorized` for missing, wrong or revoked credentials. Includes `WWW-Authenticate: Bearer`. Pause sync until credentials are fixed. |
+| `404`  | `not_found` for an unknown method and path combination.                                                                                |
+| `409`  | `revision_conflict` includes `current` for row review. `stale_preview` calls for a new import review.                                  |
+| `413`  | `body_too_large` or `csv_too_large`. The server or proxy can reject oversized bodies before the handler.                               |
+| `415`  | `unsupported_media_type` for a JSON request with a missing or unsupported Content-Type.                                                |
+| `500`  | `internal_error` with a generic message. Writes remain atomic.                                                                         |
