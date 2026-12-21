@@ -1,3 +1,4 @@
+import { z } from 'zod';
 import {
 	labelSchema,
 	type Operation,
@@ -41,6 +42,13 @@ const readJson = async (response: Response): Promise<unknown> => {
 		throw new SyncError('Server returned malformed JSON.', true, { cause });
 	}
 };
+
+const conflictResponseSchema = z
+	.object({
+		error: z.object({ code: z.literal('revision_conflict') }),
+		current: rowSchema,
+	})
+	.transform(({ current }) => current);
 
 export const createTagApi = (
 	origin: string,
@@ -118,11 +126,7 @@ export const createTagApi = (
 			);
 			const body = await readJson(response);
 			const conflict = response.status === 409;
-			const parsed = rowSchema.safeParse(
-				conflict && body && typeof body === 'object' && 'current' in body
-					? body.current
-					: body
-			);
+			const parsed = (conflict ? conflictResponseSchema : rowSchema).safeParse(body);
 			if (
 				(!conflict && response.status !== 200) ||
 				!parsed.success ||
