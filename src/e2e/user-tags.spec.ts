@@ -2,6 +2,7 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { type BrowserContext, chromium, expect, test } from '@playwright/test';
+import type { Browser } from '#imports';
 
 const HN = 'https://news.ycombinator.com';
 const extension = resolve('.output/chrome-mv3');
@@ -29,7 +30,12 @@ const EXPORT_FILENAME = /^HarmonicUserTags\d{4}-\d{2}-\d{2}\.csv$/u;
 
 const openBrowser = async (profile: string, network: string[]) => {
 	const context = await chromium.launchPersistentContext(profile, {
-		args: [`--disable-extensions-except=${extension}`, `--load-extension=${extension}`],
+		args: [
+			`--disable-extensions-except=${extension}`,
+			`--load-extension=${extension}`,
+			'--host-resolver-rules=MAP squeeze.oj-hn.com ~NOTFOUND',
+			'--no-proxy-server',
+		],
 		channel: 'chromium',
 		headless: true,
 		ignoreDefaultArgs: ['--disable-extensions'],
@@ -148,6 +154,125 @@ test.describe('local user tags', () => {
 			await exportPage.getByRole('button', { name: 'Download CSV' }).click();
 			const roundTrip = await roundTripReady;
 			expect(await readFile(await roundTrip.path())).toEqual(exported);
+		} finally {
+			await context?.close();
+			await rm(profile, { force: true, recursive: true });
+		}
+	});
+});
+
+test.describe('private user tag sync', () => {
+	test('queues offline edits across restart and refreshes open tabs', async () => {
+		const profile = await mkdtemp(join(tmpdir(), 'oj-sync-'));
+		const network: string[] = [];
+		const server = 'https://squeeze.oj-hn.com';
+		let context: BrowserContext | undefined;
+		let online = true;
+		let revision = 1;
+		let remote = { tag: 'Remote label', color: 'purple', revision };
+		let deleted = false;
+		const routeServer = async (browserContext: BrowserContext) => {
+			await browserContext.route(`${server}/v1/tags**`, async (route) => {
+				if (!online) {
+					await route.abort();
+					return;
+				}
+				const request = route.request();
+				expect(request.headers().authorization).toBe('Bearer synthetic-test-token');
+				if (request.method() === 'PUT') {
+					const body = request.postDataJSON();
+					expect(body.expectedRevision).toBe(remote.revision);
+					revision += 1;
+					remote = { tag: body.tag, color: body.color, revision };
+					await route.fulfill({ json: { username: 'Alice', state: 'live', ...remote } });
+					return;
+				}
+				const etag = `"${revision}"`;
+				if (request.headers()['if-none-match'] === etag) {
+					await route.fulfill({ status: 304, headers: { ETag: etag } });
+					return;
+				}
+				await route.fulfill({
+					headers: { ETag: etag },
+					json: {
+						revision,
+						tags: deleted ? {} : { Alice: remote },
+						deleted: deleted ? { Alice: revision } : {},
+					},
+				});
+			});
+		};
+		try {
+			const first = await openBrowser(profile, network);
+			({ context } = first);
+			await routeServer(context);
+			const settings = await context.newPage();
+			await settings.goto(`${first.extensionUrl}/user-tags-sync.html`);
+			const denied = await settings.evaluate(
+				async () =>
+					await (
+						globalThis as typeof globalThis & { chrome: typeof Browser }
+					).chrome.runtime.sendMessage({
+						type: 'oj:tag-sync',
+						action: 'connect',
+						origin: 'https://ungranted.example.test',
+						token: 'synthetic-test-token',
+					})
+			);
+			expect(denied.error).toBeTruthy();
+			await settings.getByLabel('HTTPS server URL').fill(server);
+			await settings.getByLabel('Bearer token').fill('synthetic-test-token');
+			await settings
+				.getByRole('button', { name: 'Test connection and enable / reset sync' })
+				.click();
+			await expect(settings.locator('#status')).toContainText('Enabled');
+			expect(
+				await settings.evaluate(async () =>
+					JSON.stringify(
+						await (
+							globalThis as typeof globalThis & { chrome: typeof Browser }
+						).chrome.storage.local.get(null)
+					)
+				)
+			).not.toContain('synthetic-test-token');
+			const listing = await context.newPage();
+			await listing.goto(`${HN}/news`);
+			await expect(listing.locator('.oj-user-tag').first()).toHaveText('Remote label');
+			expect(
+				await listing.evaluate(async () =>
+					(await indexedDB.databases()).map((database) => database.name)
+				)
+			).not.toContain('oj-tag-credentials');
+			const profilePage = await context.newPage();
+			await profilePage.goto(`${HN}/user?id=Alice`);
+			online = false;
+			await profilePage.getByRole('button', { name: 'Edit tag' }).click();
+			const editor = profilePage.getByRole('dialog', { name: 'Edit tag for Alice' });
+			await editor.getByRole('textbox', { name: 'Tag' }).fill('Offline label');
+			await editor.getByRole('button', { name: 'Save' }).click();
+			await expect(listing.locator('.oj-user-tag').first()).toHaveText('Offline label');
+			await context.close();
+			online = true;
+			const restarted = await openBrowser(profile, network);
+			({ context } = restarted);
+			await routeServer(context);
+			const review = await context.newPage();
+			await review.goto(`${restarted.extensionUrl}/user-tags-sync.html`);
+			await review.getByRole('button', { name: 'Sync now' }).click();
+			await expect.poll(() => remote.tag).toBe('Offline label');
+			const tab = await context.newPage();
+			await tab.goto(`${HN}/news`);
+			await expect(tab.locator('.oj-user-tag').first()).toHaveText('Offline label');
+			revision += 1;
+			remote = { ...remote, color: 'green', revision };
+			await review.getByRole('button', { name: 'Sync now' }).click();
+			await expect(tab.locator('.oj-user-tag').first()).toHaveClass(
+				'oj-user-tag oj-user-tag--green'
+			);
+			deleted = true;
+			revision += 1;
+			await review.getByRole('button', { name: 'Sync now' }).click();
+			await expect(tab.locator('.oj-user-tag')).toHaveCount(0);
 		} finally {
 			await context?.close();
 			await rm(profile, { force: true, recursive: true });

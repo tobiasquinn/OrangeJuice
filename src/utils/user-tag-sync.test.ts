@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import fixtures from '../../backend/fixtures/http.json';
 import lStorage from './local-storage.ts';
 import { createTagApi, serverOrigin } from './user-tag-api.ts';
-import { applySnapshot } from './user-tag-sync.ts';
+import { acknowledgeOperation, applySnapshot } from './user-tag-sync.ts';
 import { type SyncRecord, snapshotSchema } from './user-tag-sync-state.ts';
 import { createUserTagWriter, readTagRecord, USER_TAGS_STORAGE_KEY } from './user-tags.ts';
 
@@ -116,5 +116,99 @@ describe('user tag sync', () => {
 			color: 'green',
 		});
 		expect(restarted.link?.snapshot?.revision).toBe(3);
+	});
+	it('retries a lost acknowledgement and rebases a successor without advancing the cursor', async () => {
+		const record = makeRecord();
+		applySnapshot(record, {
+			revision: 1,
+			tags: { Alice: { tag: 'Local', color: 'blue', revision: 1 } },
+			deleted: {},
+		});
+		await lStorage.setItem(USER_TAGS_STORAGE_KEY, record);
+		const writer = createUserTagWriter();
+		await writer({
+			action: 'merge',
+			tags: [{ username: 'Alice', tag: 'First', color: 'red' }],
+		});
+		const initial = await readTagRecord();
+		const operation = initial.link?.queue[0];
+		if (!operation) {
+			throw new Error('Queue missing.');
+		}
+		const transport = vi
+			.fn<typeof fetch>()
+			.mockRejectedValueOnce(new Error('Lost response'))
+			.mockResolvedValueOnce(
+				new Response(
+					JSON.stringify({
+						username: 'Alice',
+						state: 'live',
+						tag: 'First',
+						color: 'red',
+						revision: 3,
+					}),
+					{ status: 200 }
+				)
+			);
+		const api = createTagApi(
+			'https://example.com',
+			'secret',
+			new AbortController().signal,
+			transport
+		);
+		await expect(api.push(operation)).rejects.toThrow('Lost response');
+		await writer({
+			action: 'merge',
+			tags: [{ username: 'Alice', tag: 'Second', color: 'green' }],
+		});
+		const restarted = await readTagRecord();
+		const retry = restarted.link?.queue[0];
+		if (!(retry && restarted.link)) {
+			throw new Error('Queue missing after restart.');
+		}
+		expect(retry.id).toBe(operation.id);
+		const result = await api.push(retry);
+		acknowledgeOperation(restarted.link, retry, result.row, result.conflict);
+		expect(restarted.link.queue).toEqual([
+			expect.objectContaining({
+				base: 3,
+				value: { username: 'Alice', tag: 'Second', color: 'green' },
+			}),
+		]);
+		expect(restarted.link.snapshot?.revision).toBe(1);
+		applySnapshot(restarted, {
+			revision: 3,
+			tags: {
+				Alice: { tag: 'First', color: 'red', revision: 3 },
+				other: { tag: 'Unseen', color: 'orange', revision: 2 },
+			},
+			deleted: {},
+		});
+		expect(restarted.tags).toEqual(
+			expect.arrayContaining([
+				{ username: 'Alice', tag: 'Second', color: 'green' },
+				{ username: 'other', tag: 'Unseen', color: 'orange' },
+			])
+		);
+	});
+
+	it.each([
+		{ revision: 1, tags: { Alice: { tag: 'Bad', color: 'pink', revision: 1 } }, deleted: {} },
+		{ revision: 1, tags: {}, deleted: { Alice: 2 } },
+		{ revision: 1, tags: {}, deleted: { Alice: 0 } },
+	])('rejects malformed snapshots %#', async (body) => {
+		const transport = vi
+			.fn<typeof fetch>()
+			.mockResolvedValue(
+				new Response(JSON.stringify(body), { status: 200, headers: { ETag: '"1"' } })
+			);
+		await expect(
+			createTagApi(
+				'https://example.com',
+				'secret',
+				new AbortController().signal,
+				transport
+			).snapshot()
+		).rejects.toThrow('Invalid server snapshot');
 	});
 });
