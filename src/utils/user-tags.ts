@@ -2,7 +2,9 @@ import { z } from 'zod';
 import { browser } from '#imports';
 import lStorage from '@/utils/local-storage.ts';
 
-export const TAG_COLORS = ['theme', 'red', 'orange', 'green', 'blue', 'purple'] as const;
+import { TAG_COLORS, type SyncRecord, syncRecordSchema } from './user-tag-sync-state.ts';
+
+export { TAG_COLORS };
 export type TagColor = (typeof TAG_COLORS)[number];
 
 export interface UserTag {
@@ -34,20 +36,26 @@ type TagUpdate = { tags: TagLookup } | { error: Error };
 export const tagColorLabel = (color: TagColor): string =>
 	`${color.charAt(0).toUpperCase()}${color.slice(1)}`;
 
-const decodeSnapshot = (stored: unknown): Map<string, UserTag> => {
+export const decodeRecord = (stored: unknown): SyncRecord => {
 	if (stored === null) {
-		return new Map();
+		return { version: 2, tags: [], link: null };
 	}
-	const snapshot = snapshotSchema.safeParse(stored);
-	if (!snapshot.success) {
+	const current = syncRecordSchema.safeParse(stored);
+	if (current.success) {
+		return current.data;
+	}
+	const legacy = snapshotSchema.safeParse(stored);
+	if (!legacy.success || new Set(legacy.data.tags.map((tag) => tag.username)).size !== legacy.data.tags.length) {
 		throw new Error(SNAPSHOT_ERROR);
 	}
-	const tags = new Map(snapshot.data.tags.map((tag) => [tag.username, tag]));
-	if (tags.size !== snapshot.data.tags.length) {
-		throw new Error(SNAPSHOT_ERROR);
-	}
-	return tags;
+	return { version: 2, tags: legacy.data.tags, link: null };
 };
+
+const decodeSnapshot = (stored: unknown): Map<string, UserTag> =>
+	new Map(decodeRecord(stored).tags.map((tag) => [tag.username, tag]));
+
+export const readTagRecord = async (): Promise<SyncRecord> =>
+	decodeRecord(await lStorage.getItem(USER_TAGS_STORAGE_KEY));
 
 export const readUserTags = async (): Promise<TagLookup> => {
 	try {
@@ -69,27 +77,16 @@ export const watchUserTags = (onUpdate: (update: TagUpdate) => void): (() => voi
 		onUpdate({ tags });
 	});
 
-export const createUserTagWriter = () => {
+export const createUserTagWriter = (onEdit: () => void = () => undefined) => {
 	let pending = Promise.resolve();
-	return (input: unknown): Promise<void> => {
-		const mutation = mutationSchema.safeParse(input);
-		if (!mutation.success) {
-			return Promise.reject(new Error('Invalid user tag change.'));
-		}
+	const update = (change: (record: SyncRecord) => boolean | void): Promise<void> => {
 		const write = pending.then(async () => {
-			const tags = new Map(await readUserTags());
-			if (mutation.data.action === 'remove') {
-				tags.delete(mutation.data.username);
-			} else {
-				for (const tag of mutation.data.tags) {
-					tags.set(tag.username, tag);
-				}
+			const record = await readTagRecord();
+			if (change(record) === false) {
+				return;
 			}
 			try {
-				await lStorage.setItem(USER_TAGS_STORAGE_KEY, {
-					version: 1,
-					tags: [...tags.values()],
-				});
+				await lStorage.setItem(USER_TAGS_STORAGE_KEY, record);
 			} catch (cause) {
 				throw new Error(WRITE_ERROR, { cause });
 			}
@@ -97,13 +94,47 @@ export const createUserTagWriter = () => {
 		pending = write.catch(() => undefined);
 		return write;
 	};
+	const write = async (input: unknown): Promise<void> => {
+		const mutation = mutationSchema.safeParse(input);
+		if (!mutation.success) {
+			throw new Error('Invalid user tag change.');
+		}
+		await update((record) => {
+			const tags = new Map(record.tags.map((tag) => [tag.username, tag]));
+			const changes = mutation.data.action === 'remove'
+				? [[mutation.data.username, null] as const]
+				: mutation.data.tags.map((tag) => [tag.username, tag] as const);
+			for (const [username, value] of changes) {
+				if (value) {
+					tags.set(username, value);
+				} else {
+					tags.delete(username);
+				}
+				const link = record.link;
+				if (link) {
+					link.queue.push({
+						id: crypto.randomUUID(), username, value,
+						base: link.bases.find((row) => row.username === username)?.revision ?? 0,
+					});
+					const conflict = link.conflicts.find((item) => item.server.username === username);
+					if (conflict) {
+						conflict.id = crypto.randomUUID();
+					}
+				}
+			}
+			record.tags = [...tags.values()];
+		});
+		onEdit();
+	};
+	return Object.assign(write, { update });
 };
 
-export const registerUserTagWriter = (): void => {
-	const write = createUserTagWriter();
+export const registerUserTagWriter = (write = createUserTagWriter()): void => {
 	browser.runtime.onMessage.addListener((message: unknown, sender, respond) => {
 		if (
 			sender.id !== browser.runtime.id ||
+			(!sender.url?.startsWith(browser.runtime.getURL('/')) &&
+			 !sender.url?.startsWith('https://news.ycombinator.com/')) ||
 			!message ||
 			typeof message !== 'object' ||
 			!('type' in message && message.type === WRITE_MESSAGE && 'mutation' in message)
