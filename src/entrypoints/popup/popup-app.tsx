@@ -190,6 +190,14 @@ const createTagSettingsGroup = (doc: Document): HTMLElement => {
 		group.settings.append(link);
 	}
 
+	const syncLink = doc.createElement('a');
+	syncLink.className = 'oj-popup__toggle oj-popup__tag-transfer-link';
+	syncLink.href = browser.runtime.getURL('/user-tags-sync.html');
+	syncLink.target = '_blank';
+	syncLink.rel = 'noopener';
+	syncLink.textContent = 'Tag sync';
+	group.settings.append(syncLink);
+
 	const status = doc.createElement('div');
 	status.id = 'oj-tag-preferences-status';
 	status.setAttribute('role', 'status');

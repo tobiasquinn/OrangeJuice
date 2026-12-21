@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+	<head>
+		<meta charset="UTF-8">
+		<meta content="width=device-width, initial-scale=1" name="viewport">
+		<title>User tag sync · Orange Juice</title>
+	</head>
+	<body>
+		<main>
+			<h1>User tag sync</h1>
+			<p>Connect to your private tag server. Review differences before uploading them.</p>
+			<form id="connect">
+				<label for="origin">HTTPS server URL</label>
+				<input id="origin" placeholder="https://tags.example.com" required type="url">
+				<label for="token">Bearer token</label>
+				<input autocomplete="off" id="token" required type="password">
+				<button type="submit">Test connection and enable / reset sync</button>
+			</form>
+			<p>
+				<button id="disable" type="button">Disable sync</button>
+				<button id="sync" type="button">Sync now</button>
+				<button id="refresh" type="button">Refresh review</button>
+			</p>
+			<p id="status" role="status"></p>
+			<p id="error" role="alert"></p>
+			<section aria-labelledby="review-heading">
+				<h2 id="review-heading">Review differences</h2>
+				<div id="conflicts"></div>
+			</section>
+		</main>
+		<script src="./main.ts" type="module"></script>
+	</body>
+</html>

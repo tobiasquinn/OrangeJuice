@@ -1,0 +1,30 @@
+:root {
+	font-family: sans-serif;
+	color-scheme: light dark;
+}
+body {
+	margin: 1.5rem;
+}
+main {
+	max-width: 48rem;
+	margin: auto;
+}
+form {
+	display: grid;
+	gap: 0.5rem;
+}
+input,
+button {
+	padding: 0.5rem;
+	font: inherit;
+}
+fieldset {
+	margin: 1rem 0;
+	overflow-wrap: anywhere;
+}
+fieldset p {
+	white-space: pre-wrap;
+}
+fieldset button {
+	margin-right: 0.5rem;
+}
