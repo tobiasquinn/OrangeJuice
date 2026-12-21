@@ -206,6 +206,13 @@ test.describe('private user tag sync', () => {
 			const first = await openBrowser(profile, network);
 			({ context } = first);
 			await routeServer(context);
+			const localProfile = await context.newPage();
+			await localProfile.goto(`${HN}/user?id=Alice`);
+			await localProfile.getByRole('button', { name: 'Edit tag' }).click();
+			const localEditor = localProfile.getByRole('dialog', { name: 'Edit tag for Alice' });
+			await localEditor.getByRole('textbox', { name: 'Tag' }).fill('Local before setup');
+			await localEditor.getByRole('button', { name: 'Save' }).click();
+			await expect(localProfile.locator('.oj-user-tag')).toHaveText('Local before setup');
 			const settings = await context.newPage();
 			await settings.goto(`${first.extensionUrl}/user-tags-sync.html`);
 			const denied = await settings.evaluate(
@@ -226,6 +233,11 @@ test.describe('private user tag sync', () => {
 				.getByRole('button', { name: 'Test connection and enable / reset sync' })
 				.click();
 			await expect(settings.locator('#status')).toContainText('Enabled');
+			await expect(settings.locator('#conflicts')).toContainText('Local before setup');
+			await expect(settings.locator('#conflicts')).toContainText('Remote label');
+			await settings.getByRole('button', { name: 'Use server' }).press('Enter');
+			await expect(localProfile.locator('.oj-user-tag')).toHaveText('Remote label');
+
 			expect(
 				await settings.evaluate(async () =>
 					JSON.stringify(

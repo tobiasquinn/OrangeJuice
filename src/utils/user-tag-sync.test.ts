@@ -211,4 +211,71 @@ describe('user tag sync', () => {
 			).snapshot()
 		).rejects.toThrow('Invalid server snapshot');
 	});
+	it('keeps a reviewed conflict stable after storage parsing and invalidates it on server change', async () => {
+		const record = makeRecord();
+		const snapshot = {
+			revision: 1,
+			tags: { Alice: { tag: 'Remote', color: 'green' as const, revision: 1 } },
+			deleted: {},
+		};
+		applySnapshot(record, snapshot);
+		const original = record.link?.conflicts[0]?.id;
+		await lStorage.setItem(USER_TAGS_STORAGE_KEY, record);
+		const restored = await readTagRecord();
+		applySnapshot(restored, snapshot);
+		expect(restored.link?.conflicts[0]?.id).toBe(original);
+		applySnapshot(restored, { revision: 2, tags: {}, deleted: { Alice: 2 } });
+		expect(restored.link?.conflicts[0]?.id).not.toBe(original);
+		expect(restored.link?.conflicts[0]?.server).toEqual({
+			username: 'Alice',
+			state: 'deleted',
+			revision: 2,
+		});
+	});
+	it('keeps a tombstone conflict and acknowledges unrelated keys using the published conflict fixture', async () => {
+		const exchange = fixtures.exchanges.find(
+			(entry) => entry.response.status === 409 && entry.request.path === '/v1/tags/alice'
+		);
+		if (!exchange) {
+			throw new Error('Missing conflict fixture.');
+		}
+		const transport = vi
+			.fn<typeof fetch>()
+			.mockResolvedValue(
+				new Response(JSON.stringify(exchange.response.body), { status: 409 })
+			);
+		const api = createTagApi(
+			'https://example.com',
+			'secret',
+			new AbortController().signal,
+			transport
+		);
+		const operation = {
+			id: 'stale',
+			username: 'alice',
+			base: 2,
+			value: { username: 'alice', tag: 'Stale', color: 'blue' as const },
+		};
+		const record = makeRecord();
+		const { link } = record;
+		if (!link) {
+			throw new Error('Missing link.');
+		}
+		const unrelated = { id: 'other', username: 'Alice', base: 1, value: null };
+		link.queue = [operation, unrelated];
+		const response = await api.push(operation);
+		acknowledgeOperation(link, operation, response.row, response.conflict);
+		expect(link.conflicts[0]?.server).toEqual({
+			username: 'alice',
+			state: 'deleted',
+			revision: 4,
+		});
+		acknowledgeOperation(
+			link,
+			unrelated,
+			{ username: 'Alice', state: 'deleted', revision: 5 },
+			false
+		);
+		expect(link.queue).toEqual([operation]);
+	});
 });
