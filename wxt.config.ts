@@ -17,6 +17,7 @@ export default defineConfig({
 		description: 'Orange Juice makes Hacker News sweeter',
 		homepage_url: 'https://oj-hn.com',
 		host_permissions: ['https://news.ycombinator.com/*', 'https://squeeze.oj-hn.com/*'],
+		optional_host_permissions: ['https://*/*'],
 		icons: {
 			16: '/icon/orange_juice_icon_16x16.png',
 			24: '/icon/orange_juice_icon_24x24.png',
@@ -28,8 +29,8 @@ export default defineConfig({
 		name: 'Orange Juice',
 		permissions:
 			browser === 'safari'
-				? ['nativeMessaging', 'storage', 'tabs']
-				: ['history', 'storage', 'tabs'],
+				? ['nativeMessaging', 'storage', 'tabs', 'alarms']
+				: ['history', 'storage', 'tabs', 'alarms'],
 		web_accessible_resources: [
 			{
 				matches: ['https://news.ycombinator.com/*'],

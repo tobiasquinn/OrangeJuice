@@ -4,7 +4,7 @@ import {
 	registerWelcomePageOnInstall,
 } from '@/entrypoints/background/welcome-on-install.ts';
 import { createBackgroundServices } from '@/services/background-services.ts';
-import { registerUserTagWriter } from '@/utils/user-tags.ts';
+import { registerTagSync } from '@/utils/user-tag-sync.ts';
 
 export const main = () => {
 	// This allows the service-worker to remain resident in the background
@@ -18,7 +18,7 @@ export const main = () => {
 	// keepAlive();
 
 	createBackgroundServices();
-	registerUserTagWriter();
+	registerTagSync();
 	registerWelcomePageOnInstall(
 		createWelcomeInstallApi({
 			addInstalledListener: browser.runtime.onInstalled.addListener.bind(

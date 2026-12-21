@@ -1,0 +1,288 @@
+import { browser } from '#imports';
+import { createTagApi, serverOrigin, SyncError } from './user-tag-api.ts';
+import { accessToken } from './user-tag-credentials.ts';
+import { absent, type ServerRow, type Snapshot, snapshotRows, type SyncRecord } from './user-tag-sync-state.ts';
+import { createUserTagWriter, readTagRecord, registerUserTagWriter, type UserTag } from './user-tags.ts';
+
+const ALARM = 'oj-tag-sync';
+const matches = (local: UserTag | undefined, row: ServerRow) =>
+	row.state === 'live' ? local?.tag === row.tag && local.color === row.color : !local;
+
+const applyRow = (record: SyncRecord, row: ServerRow) => {
+	record.tags = record.tags.filter((tag) => tag.username !== row.username);
+	if (row.state === 'live') {
+		record.tags.push({ username: row.username, tag: row.tag, color: row.color });
+	}
+};
+
+export const applySnapshot = (record: SyncRecord, snapshot: Snapshot) => {
+	const link = record.link;
+	if (!link) {
+		return;
+	}
+	const rows = new Map(snapshotRows(snapshot).map((row) => [row.username, row]));
+	const locals = new Map(record.tags.map((tag) => [tag.username, tag]));
+	const keys = new Set([...rows.keys(), ...locals.keys(), ...link.queue.map((op) => op.username), ...link.conflicts.map((c) => c.server.username)]);
+	for (const username of keys) {
+		const row = rows.get(username) ?? absent(username);
+		const local = locals.get(username);
+		const pending = link.queue.some((op) => op.username === username);
+		const conflict = link.conflicts.find((item) => item.server.username === username);
+		if (link.reviewing) {
+			if (matches(local, row)) {
+				link.queue = link.queue.filter((op) => op.username !== username);
+				link.conflicts = link.conflicts.filter((item) => item.server.username !== username);
+			} else if (local || pending || conflict) {
+				if (!conflict || JSON.stringify(conflict.server) !== JSON.stringify(row)) {
+					link.conflicts = link.conflicts.filter((item) => item.server.username !== username);
+					link.conflicts.push({ id: crypto.randomUUID(), server: row });
+				}
+			} else {
+				applyRow(record, row);
+			}
+		} else if (conflict) {
+			if (JSON.stringify(conflict.server) !== JSON.stringify(row)) {
+				conflict.id = crypto.randomUUID();
+				conflict.server = row;
+			}
+		} else if (!pending && row.state !== 'absent') {
+			applyRow(record, row);
+		}
+	}
+	link.bases = [...rows.values()];
+	link.snapshot = snapshot;
+	link.reviewing = false;
+	link.lastSuccess = Date.now();
+	link.error = null;
+};
+
+export const registerTagSync = () => {
+	let controller: AbortController | undefined;
+	let running = false;
+	let requested = false;
+	let failures = 0;
+	let lastRun = 0;
+	let retryAt = 0;
+	const writer = createUserTagWriter(() => trigger());
+	registerUserTagWriter(writer);
+
+	const updateLink = async (id: string, change: (record: SyncRecord, link: NonNullable<SyncRecord['link']>) => void) => {
+		await writer.update((record) => {
+			if (record.link?.id !== id || !record.link.enabled || controller?.signal.aborted) {
+				return false;
+			}
+			change(record, record.link);
+		});
+	};
+
+	const run = async () => {
+		const { link } = await readTagRecord();
+		if (!link?.enabled || link.paused) {
+			return;
+		}
+		controller = new AbortController();
+		try {
+			if (!(await browser.permissions.contains({ origins: [`${link.origin}/*`] }))) {
+				throw new SyncError('Server permission was removed. Reconnect to grant access.', true);
+			}
+			const token = await accessToken(link.id);
+			if (!token) {
+				throw new SyncError('Token missing. Reconnect to the server.', true);
+			}
+			const api = createTagApi(link.origin, token, controller.signal);
+			if (link.reviewing) {
+				const snapshot = await api.snapshot();
+				if (snapshot) {
+					await updateLink(link.id, (record) => applySnapshot(record, snapshot));
+				}
+				return;
+			}
+			while (!controller.signal.aborted) {
+				const current = (await readTagRecord()).link;
+				if (current?.id !== link.id || !current.enabled) {
+					return;
+				}
+				const op = current.queue.find((item) => !current.conflicts.some((c) => c.server.username === item.username));
+				if (!op) {
+					break;
+				}
+				const { row, conflict } = await api.push(op);
+				await updateLink(link.id, (_record, state) => {
+					if (conflict) {
+						state.conflicts.push({ id: crypto.randomUUID(), server: row });
+						return;
+					}
+					state.bases = state.bases.filter((base) => base.username !== row.username);
+					state.bases.push(row);
+					state.queue = state.queue.filter((item) => item.id !== op.id);
+					for (const successor of state.queue) {
+						if (successor.username === row.username) {
+							successor.base = row.revision;
+						}
+					}
+				});
+			}
+			const snapshot = await api.snapshot(link.snapshot?.revision);
+			await updateLink(link.id, (record, state) => {
+				if (snapshot) {
+					applySnapshot(record, snapshot);
+				}
+				state.lastSuccess = Date.now();
+				state.error = null;
+			});
+			failures = 0;
+			retryAt = 0;
+		} catch (error) {
+			if (controller.signal.aborted) {
+				return;
+			}
+			const permanent = error instanceof SyncError && error.permanent;
+			await updateLink(link.id, (_record, state) => {
+				state.error = error instanceof SyncError ? error.message : 'Sync failed. Check the connection and try again.';
+				state.paused = permanent;
+			});
+			if (!permanent) {
+				failures += 1;
+				const delay = Math.min(60 * 2 ** Math.min(failures - 1, 4), 900);
+				retryAt = Date.now() + delay * 1000;
+				await browser.alarms.create(ALARM, { delayInMinutes: delay / 60, periodInMinutes: 1 });
+			}
+		}
+	};
+
+	function trigger(force = false) {
+		if (!force && Date.now() < retryAt) {
+			return;
+		}
+		requested = true;
+		if (running) {
+			return;
+		}
+		running = true;
+		void (async () => {
+			try {
+				while (requested) {
+					requested = false;
+					lastRun = Date.now();
+					await run();
+				}
+			} finally {
+				running = false;
+			}
+		})().catch(() => undefined);
+	}
+
+	const refresh = async () => {
+		const { link } = await readTagRecord();
+		if (!link?.enabled || link.paused) {
+			return;
+		}
+		if (link.queue.length || (Date.now() - lastRun >= 60_000 &&
+			(await browser.tabs.query({ active: true, url: 'https://news.ycombinator.com/*' })).length)) {
+			trigger();
+		}
+	};
+	const schedule = async () => {
+		if ((await readTagRecord()).link?.enabled) {
+			await browser.alarms.create(ALARM, { periodInMinutes: 1 });
+			trigger();
+		}
+	};
+	browser.alarms.onAlarm.addListener((alarm) => {
+		if (alarm.name === ALARM) {
+			void refresh().catch(() => undefined);
+		}
+	});
+	browser.tabs.onActivated.addListener(() => void refresh().catch(() => undefined));
+	browser.tabs.onUpdated.addListener((_id, change) => {
+		if (change.url?.startsWith('https://news.ycombinator.com/')) {
+			void refresh().catch(() => undefined);
+		}
+	});
+	browser.permissions.onRemoved.addListener(() => trigger(true));
+	browser.runtime.onStartup.addListener(() => void schedule().catch(() => undefined));
+	void schedule().catch(() => undefined);
+
+	const configure = async (message: Record<string, unknown>) => {
+		switch (message.action) {
+			case 'status':
+				return await readTagRecord();
+			case 'connect': {
+				if (typeof message.origin !== 'string' || typeof message.token !== 'string' || !message.token.trim()) {
+					throw new Error('Enter a server and token.');
+				}
+				const origin = serverOrigin(message.origin);
+				if (!(await browser.permissions.contains({ origins: [`${origin}/*`] }))) {
+					throw new Error('Server access was denied.');
+				}
+				const snapshot = await createTagApi(origin, message.token, new AbortController().signal).snapshot();
+				if (!snapshot) {
+					throw new Error('Expected a complete snapshot.');
+				}
+				controller?.abort();
+				const id = crypto.randomUUID();
+				await accessToken(id, message.token);
+				await writer.update((record) => {
+					const old = record.link;
+					record.link = {
+						id, origin, enabled: true, reviewing: true, snapshot: null, bases: [],
+						queue: old?.origin === origin ? old.queue : [],
+						conflicts: old?.origin === origin ? old.conflicts : [],
+						lastSuccess: null, error: null, paused: false,
+					};
+					applySnapshot(record, snapshot);
+				});
+				retryAt = 0;
+				await schedule();
+				break;
+			}
+			case 'disable':
+				controller?.abort();
+				await writer.update((record) => {
+					if (record.link) {
+						record.link.enabled = false;
+					}
+				});
+				await browser.alarms.clear(ALARM);
+				break;
+			case 'sync':
+				trigger(true);
+				break;
+			case 'resolve':
+				await writer.update((record) => {
+					const link = record.link;
+					const conflict = link?.conflicts.find((item) => item.id === message.id);
+					if (!link?.enabled || !conflict || (message.choice !== 'mine' && message.choice !== 'server')) {
+						throw new Error('Review changed. Refresh and review again.');
+					}
+					const { server } = conflict;
+					const username = server.username;
+					link.queue = link.queue.filter((op) => op.username !== username);
+					link.conflicts = link.conflicts.filter((item) => item.id !== conflict.id);
+					if (message.choice === 'server') {
+						applyRow(record, server);
+					} else {
+						link.queue.push({ id: crypto.randomUUID(), username, base: server.revision,
+							value: record.tags.find((tag) => tag.username === username) ?? null });
+					}
+				});
+				trigger(true);
+				break;
+			default:
+				throw new Error('Unknown sync command.');
+		}
+		return await readTagRecord();
+	};
+
+	browser.runtime.onMessage.addListener((message: unknown, sender, respond) => {
+		if (sender.id !== browser.runtime.id || sender.url !== browser.runtime.getURL('/user-tags-sync.html') ||
+			!message || typeof message !== 'object' || !('type' in message) || message.type !== 'oj:tag-sync') {
+			return;
+		}
+		configure(message as Record<string, unknown>).then(
+			(record) => respond({ record }),
+			(error: unknown) => respond({ error: error instanceof SyncError ? error.message : 'Sync command failed. Check settings or refresh the review.' })
+		);
+		return true;
+	});
+};
