@@ -21,6 +21,10 @@ export const serverOrigin = (input: string): string => {
 	return url.origin;
 };
 
+// Host permissions match hosts, including all ports. Requests still use the exact origin.
+export const serverPermission = (origin: string): string =>
+	`https://${new URL(serverOrigin(origin)).hostname}/*`;
+
 export class SyncError extends Error {
 	readonly permanent: boolean;
 	constructor(message: string, permanent = false, options?: ErrorOptions) {
@@ -33,6 +37,7 @@ const readJson = async (response: Response): Promise<unknown> => {
 	try {
 		return await response.json();
 	} catch (cause) {
+		// biome-ignore lint/style/useErrorCause: SyncError forwards its third argument to Error.
 		throw new SyncError('Server returned malformed JSON.', true, { cause });
 	}
 };
@@ -46,7 +51,7 @@ export const createTagApi = (
 	const request = async (path: string, init: RequestInit = {}) => {
 		const response = await transport(new URL(path, serverOrigin(origin)), {
 			...init,
-			signal,
+			signal: AbortSignal.any([signal, AbortSignal.timeout(25_000)]),
 			redirect: 'error',
 			cache: 'no-store',
 			credentials: 'omit',

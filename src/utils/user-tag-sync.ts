@@ -1,11 +1,13 @@
 import { browser } from '#imports';
-import { createTagApi, SyncError, serverOrigin } from './user-tag-api.ts';
+import { createTagApi, SyncError, serverOrigin, serverPermission } from './user-tag-api.ts';
 import { accessToken } from './user-tag-credentials.ts';
 import {
 	absent,
 	labelSchema,
+	type Operation,
 	type ServerRow,
 	type Snapshot,
+	type SyncLink,
 	type SyncRecord,
 	snapshotRows,
 	usernameSchema,
@@ -28,7 +30,7 @@ const applyRow = (record: SyncRecord, row: ServerRow) => {
 	}
 };
 
-// biome-ignore lint/complexity/noExcessiveCognitiveComplexity: Reconcile each exact key according to its local and server state.
+// biome-ignore lint/complexity/noExcessiveCognitiveComplexity: Reconcile exact keys with local edits and reviewed server values.
 export const applySnapshot = (record: SyncRecord, snapshot: Snapshot) => {
 	const { link } = record;
 	if (!link) {
@@ -36,40 +38,37 @@ export const applySnapshot = (record: SyncRecord, snapshot: Snapshot) => {
 	}
 	const rows = new Map(snapshotRows(snapshot).map((row) => [row.username, row]));
 	const locals = new Map(record.tags.map((tag) => [tag.username, tag]));
-	const keys = new Set([
-		...rows.keys(),
-		...locals.keys(),
-		...link.queue.map((op) => op.username),
-		...link.conflicts.map((c) => c.server.username),
-	]);
+	const pending = new Set(link.queue.map((op) => op.username));
+	const conflicts = new Map(link.conflicts.map((item) => [item.server.username, item]));
+	const keys = new Set([...rows.keys(), ...locals.keys(), ...pending, ...conflicts.keys()]);
 	for (const username of keys) {
 		const row = rows.get(username) ?? absent(username);
 		const local = locals.get(username);
-		const pending = link.queue.some((op) => op.username === username);
-		const conflict = link.conflicts.find((item) => item.server.username === username);
-		if (link.reviewing) {
-			if (matches(local, row)) {
-				link.queue = link.queue.filter((op) => op.username !== username);
-				link.conflicts = link.conflicts.filter((item) => item.server.username !== username);
-			} else if (local || pending || conflict) {
-				if (!conflict || JSON.stringify(conflict.server) !== JSON.stringify(row)) {
-					link.conflicts = link.conflicts.filter(
-						(item) => item.server.username !== username
-					);
-					link.conflicts.push({ id: crypto.randomUUID(), server: row });
-				}
-			} else {
-				applyRow(record, row);
+		const conflict = conflicts.get(username);
+		if (link.reviewing && matches(local, row)) {
+			pending.delete(username);
+			conflicts.delete(username);
+			continue;
+		}
+		const requiresReview = link.reviewing && (local || pending.has(username));
+		if (conflict || requiresReview) {
+			if (!conflict || JSON.stringify(conflict.server) !== JSON.stringify(row)) {
+				conflicts.set(username, { id: crypto.randomUUID(), server: row });
 			}
-		} else if (conflict) {
-			if (JSON.stringify(conflict.server) !== JSON.stringify(row)) {
-				conflict.id = crypto.randomUUID();
-				conflict.server = row;
-			}
-		} else if (!pending && row.state !== 'absent') {
-			applyRow(record, row);
+			continue;
+		}
+		if (pending.has(username)) {
+			continue;
+		}
+		if (row.state === 'live') {
+			locals.set(username, { username, tag: row.tag, color: row.color });
+		} else if (row.state === 'deleted') {
+			locals.delete(username);
 		}
 	}
+	record.tags = [...locals.values()];
+	link.queue = link.queue.filter((op) => pending.has(op.username));
+	link.conflicts = [...conflicts.values()];
 	link.bases = [...rows.values()];
 	link.snapshot = snapshot;
 	link.reviewing = false;
@@ -77,10 +76,34 @@ export const applySnapshot = (record: SyncRecord, snapshot: Snapshot) => {
 	link.error = null;
 };
 
+export const acknowledgeOperation = (
+	link: SyncLink,
+	operation: Operation,
+	row: ServerRow,
+	conflict: boolean
+) => {
+	if (!link.queue.some((item) => item.id === operation.id)) {
+		return;
+	}
+	if (conflict) {
+		link.conflicts.push({ id: crypto.randomUUID(), server: row });
+		return;
+	}
+	link.bases = link.bases.filter((base) => base.username !== row.username);
+	link.bases.push(row);
+	link.queue = link.queue.filter((item) => item.id !== operation.id);
+	for (const successor of link.queue) {
+		if (successor.username === row.username) {
+			successor.base = row.revision;
+		}
+	}
+};
+
 export const registerTagSync = () => {
 	let controller: AbortController | undefined;
 	let running = false;
 	let requested = false;
+	let configuring = false;
 	let failures = 0;
 	let lastRun = 0;
 	let retryAt = 0;
@@ -107,7 +130,9 @@ export const registerTagSync = () => {
 		}
 		controller = new AbortController();
 		try {
-			if (!(await browser.permissions.contains({ origins: [`${link.origin}/*`] }))) {
+			if (
+				!(await browser.permissions.contains({ origins: [serverPermission(link.origin)] }))
+			) {
 				throw new SyncError(
 					'Server permission was removed. Reconnect to grant access.',
 					true
@@ -138,20 +163,9 @@ export const registerTagSync = () => {
 					break;
 				}
 				const { row, conflict } = await api.push(op);
-				await updateLink(link.id, (_record, state) => {
-					if (conflict) {
-						state.conflicts.push({ id: crypto.randomUUID(), server: row });
-						return;
-					}
-					state.bases = state.bases.filter((base) => base.username !== row.username);
-					state.bases.push(row);
-					state.queue = state.queue.filter((item) => item.id !== op.id);
-					for (const successor of state.queue) {
-						if (successor.username === row.username) {
-							successor.base = row.revision;
-						}
-					}
-				});
+				await updateLink(link.id, (_record, state) =>
+					acknowledgeOperation(state, op, row, conflict)
+				);
 			}
 			const snapshot = await api.snapshot(link.snapshot?.revision);
 			await updateLink(link.id, (record, state) => {
@@ -192,13 +206,13 @@ export const registerTagSync = () => {
 			return;
 		}
 		requested = true;
-		if (running) {
+		if (running || configuring) {
 			return;
 		}
 		running = true;
 		void (async () => {
 			try {
-				while (requested) {
+				while (requested && !configuring) {
 					requested = false;
 					lastRun = Date.now();
 					// biome-ignore lint/performance/noAwaitInLoops: Operations must complete serially.
@@ -255,6 +269,7 @@ export const registerTagSync = () => {
 		switch (message.action) {
 			case 'status':
 				return await readTagRecord();
+			case 'test':
 			case 'connect': {
 				if (
 					typeof message.origin !== 'string' ||
@@ -264,7 +279,9 @@ export const registerTagSync = () => {
 					throw new Error('Enter a server and token.');
 				}
 				const origin = serverOrigin(message.origin);
-				if (!(await browser.permissions.contains({ origins: [`${origin}/*`] }))) {
+				if (
+					!(await browser.permissions.contains({ origins: [serverPermission(origin)] }))
+				) {
 					throw new Error('Server access was denied.');
 				}
 				controller?.abort();
@@ -275,6 +292,9 @@ export const registerTagSync = () => {
 				).snapshot();
 				if (!snapshot) {
 					throw new Error('Expected a complete snapshot.');
+				}
+				if (message.action === 'test') {
+					return await readTagRecord();
 				}
 				controller?.abort();
 				const id = crypto.randomUUID();
@@ -335,7 +355,11 @@ export const registerTagSync = () => {
 				if (!reviewed?.enabled) {
 					throw new Error('Sync is disabled.');
 				}
-				if (!(await browser.permissions.contains({ origins: [`${reviewed.origin}/*`] }))) {
+				if (
+					!(await browser.permissions.contains({
+						origins: [serverPermission(reviewed.origin)],
+					}))
+				) {
 					throw new SyncError('Server access was removed.', true);
 				}
 				const credential = await accessToken(reviewed.id);
@@ -371,13 +395,15 @@ export const registerTagSync = () => {
 						!(link?.enabled && conflict) ||
 						(message.choice !== 'mine' && message.choice !== 'server')
 					) {
-						throw new Error('Review changed. Refresh and review again.');
+						throw new SyncError('Review changed. Refresh and review again.', true);
 					}
 					const { server } = conflict;
 					const { username } = server;
 					link.queue = link.queue.filter((op) => op.username !== username);
 					link.conflicts = link.conflicts.filter((item) => item.id !== conflict.id);
 					if (message.choice === 'server') {
+						link.bases = link.bases.filter((row) => row.username !== username);
+						link.bases.push(server);
 						applyRow(record, server);
 					} else {
 						link.queue.push({
@@ -409,7 +435,19 @@ export const registerTagSync = () => {
 		) {
 			return;
 		}
-		const result = configuration.then(() => configure(message as Record<string, unknown>));
+		const result = configuration.then(async () => {
+			if ('action' in message && message.action !== 'status' && message.action !== 'sync') {
+				configuring = true;
+				controller?.abort();
+				try {
+					return await configure(message as Record<string, unknown>);
+				} finally {
+					configuring = false;
+					trigger(true);
+				}
+			}
+			return await configure(message as Record<string, unknown>);
+		});
 		configuration = result.then(
 			() => undefined,
 			() => undefined

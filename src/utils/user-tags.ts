@@ -3,9 +3,12 @@ import { browser } from '#imports';
 import lStorage from '@/utils/local-storage.ts';
 
 import {
+	labelSchema,
+	type SyncLink,
 	type SyncRecord,
 	syncRecordSchema,
 	SYNC_TAG_COLORS as TAG_COLORS,
+	usernameSchema,
 } from './user-tag-sync-state.ts';
 
 export { SYNC_TAG_COLORS as TAG_COLORS } from './user-tag-sync-state.ts';
@@ -84,6 +87,22 @@ export const watchUserTags = (onUpdate: (update: TagUpdate) => void): (() => voi
 		onUpdate({ tags });
 	});
 
+const queueLocalEdit = (link: SyncLink, username: string, value: UserTag | null) => {
+	if (!usernameSchema.safeParse(username).success) {
+		return;
+	}
+	link.queue.push({
+		id: crypto.randomUUID(),
+		username,
+		value,
+		base: link.bases.find((row) => row.username === username)?.revision ?? 0,
+	});
+	const conflict = link.conflicts.find((item) => item.server.username === username);
+	if (conflict) {
+		conflict.id = crypto.randomUUID();
+	}
+};
+
 export const createUserTagWriter = (onEdit: () => void = () => undefined) => {
 	let pending = Promise.resolve();
 	const update = (change: (record: SyncRecord) => boolean | undefined): Promise<void> => {
@@ -112,26 +131,24 @@ export const createUserTagWriter = (onEdit: () => void = () => undefined) => {
 				mutation.data.action === 'remove'
 					? [[mutation.data.username, null] as const]
 					: mutation.data.tags.map((tag) => [tag.username, tag] as const);
+			if (
+				record.link?.enabled &&
+				changes.some(
+					([username, value]) =>
+						!usernameSchema.safeParse(username).success ||
+						(value && !labelSchema.safeParse(value).success)
+				)
+			) {
+				throw new Error('Tag fields are not supported by the configured sync server.');
+			}
 			for (const [username, value] of changes) {
 				if (value) {
 					tags.set(username, value);
 				} else {
 					tags.delete(username);
 				}
-				const { link } = record;
-				if (link) {
-					link.queue.push({
-						id: crypto.randomUUID(),
-						username,
-						value,
-						base: link.bases.find((row) => row.username === username)?.revision ?? 0,
-					});
-					const conflict = link.conflicts.find(
-						(item) => item.server.username === username
-					);
-					if (conflict) {
-						conflict.id = crypto.randomUUID();
-					}
+				if (record.link) {
+					queueLocalEdit(record.link, username, value);
 				}
 			}
 			record.tags = [...tags.values()];

@@ -5,7 +5,7 @@ import { defineConfig, defineWebExtConfig } from 'wxt';
 
 // See https://wxt.dev/api/config.html
 export default defineConfig({
-	manifest: ({ browser }) => ({
+	manifest: ({ browser, manifestVersion }) => ({
 		browser_specific_settings: {
 			gecko: {
 				data_collection_permissions: {
@@ -17,7 +17,9 @@ export default defineConfig({
 		description: 'Orange Juice makes Hacker News sweeter',
 		homepage_url: 'https://oj-hn.com',
 		host_permissions: ['https://news.ycombinator.com/*', 'https://squeeze.oj-hn.com/*'],
-		optional_host_permissions: ['https://*/*'],
+		...(manifestVersion === 2
+			? { optional_permissions: ['https://*/*'] }
+			: { optional_host_permissions: ['https://*/*'] }),
 		icons: {
 			16: '/icon/orange_juice_icon_16x16.png',
 			24: '/icon/orange_juice_icon_24x24.png',
